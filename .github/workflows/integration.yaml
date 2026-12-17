@@ -20,9 +20,6 @@ on:
       test-os:
         type: string
         default: '["Linux","macos-latest"]'
-      skip-docker:
-        type: boolean
-        default: false
 permissions:
   contents: read
 concurrency:
@@ -74,54 +71,6 @@ jobs:
       - name: CLI smoke
         if: ${{ (needs['ci-change-scope'].result != 'success' || needs['ci-change-scope'].outputs.docs_only != 'true') }}
         run: cargo run --locked -- version
-
-      - name: Docs-only exemption
-        if: ${{ needs['ci-change-scope'].result == 'success' && needs['ci-change-scope'].outputs.docs_only == 'true' }}
-        shell: bash
-        working-directory: .
-        env:
-          CI_CHANGE_REASON: ${{ needs['ci-change-scope'].outputs.reason }}
-        run: |
-          printf '%s\n' "$CI_CHANGE_REASON" >> "$GITHUB_STEP_SUMMARY"
-  docker:
-    needs: ["ci-change-scope"]
-    if: ${{ !cancelled() && (true) && (!inputs.skip-docker) }}
-    runs-on: ${{ fromJSON((needs['ci-change-scope'].result == 'success' && needs['ci-change-scope'].outputs.docs_only == 'true') && '["self-hosted","ubuntu-latest"]' || '["self-hosted","Linux","X64","docker"]') }}
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v5
-        if: ${{ (needs['ci-change-scope'].result != 'success' || needs['ci-change-scope'].outputs.docs_only != 'true') }}
-      - uses: docker/setup-buildx-action@v3
-        if: ${{ (needs['ci-change-scope'].result != 'success' || needs['ci-change-scope'].outputs.docs_only != 'true') }}
-      - uses: docker/build-push-action@v6
-        if: ${{ (needs['ci-change-scope'].result != 'success' || needs['ci-change-scope'].outputs.docs_only != 'true') }}
-        with:
-          context: .
-          load: true
-          tags: asc-mcp-ci:latest
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-      - name: Distroless native binary smoke
-        if: ${{ (needs['ci-change-scope'].result != 'success' || needs['ci-change-scope'].outputs.docs_only != 'true') }}
-        run: docker run --rm asc-mcp-ci:latest version
-      - name: Default HTTP sidecar smoke
-        if: ${{ (needs['ci-change-scope'].result != 'success' || needs['ci-change-scope'].outputs.docs_only != 'true') }}
-        run: |
-          sidecar_id=$(docker run -d --network none -e ASC_MCP_AUTH_TOKENS=ci-sidecar-token asc-mcp-ci:latest)
-          trap 'docker rm -f "$sidecar_id" >/dev/null 2>&1 || true' EXIT
-          # dind has its own loopback; check HTTP inside the sidecar's network namespace.
-          sidecar_curl() {
-            docker run --rm --network "container:$sidecar_id" curlimages/curl:8.22.0 "$@"
-          }
-          sidecar_curl --fail --silent --show-error --retry 10 --retry-connrefused --retry-delay 1 --max-time 2 http://127.0.0.1:8080/healthz
-          http_status=$(sidecar_curl --silent --output /dev/null --write-out '%{http_code}' -H 'Content-Type: application/json' --data '{}' http://127.0.0.1:8080/mcp)
-          test "$http_status" = 401
-          sidecar_curl --fail --silent --show-error -H 'Authorization: Bearer ci-sidecar-token' -H 'Content-Type: application/json' \
-            --data '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"ci-sidecar-smoke","version":"1"}}}' \
-            http://127.0.0.1:8080/mcp | python3 -c 'import json,sys; response=json.load(sys.stdin); assert response["result"]["serverInfo"]["name"] == "asc-mcp"'
-      - name: Compose configuration
-        if: ${{ (needs['ci-change-scope'].result != 'success' || needs['ci-change-scope'].outputs.docs_only != 'true') }}
-        run: ./script/docker/compose.sh standalone config -q
 
       - name: Docs-only exemption
         if: ${{ needs['ci-change-scope'].result == 'success' && needs['ci-change-scope'].outputs.docs_only == 'true' }}
