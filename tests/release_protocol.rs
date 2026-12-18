@@ -28,7 +28,22 @@ fn release_tool_is_listed_only_with_api() {
         developer: None,
     };
     let listed = names(&api);
-    assert_eq!(listed.len(), 356 + usize::from(cfg!(unix)));
+    assert_eq!(
+        listed.len(),
+        356 + asc_mcp::provisioning::TOOLS_COUNT + usize::from(cfg!(unix))
+    );
+    for tool_name in [
+        "create_bundle_id",
+        "create_profile",
+        "get_profile",
+        "delete_profile",
+    ] {
+        assert!(listed.iter().any(|name| name == tool_name), "{tool_name}");
+        assert!(
+            !names(&bare).iter().any(|name| name == tool_name),
+            "bare server should not expose {tool_name}"
+        );
+    }
     assert_eq!(
         listed
             .iter()

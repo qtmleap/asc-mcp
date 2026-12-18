@@ -1,15 +1,19 @@
 //! Streamable HTTP transport. Authentication and origin checks precede dispatch;
 //! no optional SSE channel is advertised because the server emits no pushes.
-use crate::protocol::{self, META_VERSION, Server, Session};
+use crate::{
+    protocol::{self, META_VERSION, Server, Session},
+    uploads::{self, BuildBinaryUploadRequest},
+};
 use anyhow::{Result, bail};
 use axum::{
     Router,
-    extract::{DefaultBodyLimit, State},
+    extract::{DefaultBodyLimit, Query, State},
     http::{HeaderMap, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
     routing::{get, post},
 };
-use serde_json::Value;
+use serde::Deserialize;
+use serde_json::{Value, json};
 use std::{
     collections::HashMap,
     sync::{
@@ -28,6 +32,7 @@ struct HttpState {
     origins: Arc<Vec<String>>,
     tokens: Arc<Vec<String>>,
     requests: Arc<AtomicU64>,
+    allow_local_uploads: bool,
 }
 #[derive(Clone, Default)]
 pub struct Options {
@@ -175,25 +180,84 @@ async fn metrics(State(state): State<HttpState>, headers: HeaderMap) -> Response
     )
     .into_response()
 }
+#[derive(Deserialize)]
+struct BuildUploadQuery {
+    build_upload_id: Option<String>,
+    app_id: Option<String>,
+    version: Option<String>,
+    build_number: Option<String>,
+    platform: Option<String>,
+    file_name: Option<String>,
+    uti: Option<String>,
+    asset_type: Option<String>,
+}
+
+async fn upload_build(
+    State(state): State<HttpState>,
+    headers: HeaderMap,
+    Query(query): Query<BuildUploadQuery>,
+    body: axum::body::Bytes,
+) -> Response {
+    if !allowed(&state, &headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    state.requests.fetch_add(1, Ordering::Relaxed);
+    let Some(client) = state.server.api.as_ref() else {
+        return json_response(
+            StatusCode::SERVICE_UNAVAILABLE,
+            json!({ "error": "public API credentials are not configured" }),
+        );
+    };
+    let request = BuildBinaryUploadRequest {
+        build_upload_id: query.build_upload_id,
+        app_id: query.app_id,
+        version: query.version,
+        build_number: query.build_number,
+        platform: query.platform,
+        file_name: query.file_name.unwrap_or_else(|| "app.ipa".into()),
+        uti: query.uti,
+        asset_type: query.asset_type,
+    };
+    if let Err(err) = uploads::validate_build_binary_request(&request, body.len()) {
+        return json_response(StatusCode::BAD_REQUEST, json!({ "error": err.to_string() }));
+    }
+    match uploads::upload_build_binary_inner(client, &request, &body, state.allow_local_uploads)
+        .await
+    {
+        Ok(receipt) => json_response(StatusCode::OK, receipt),
+        Err(err) => json_response(StatusCode::BAD_GATEWAY, json!({ "error": err.to_string() })),
+    }
+}
+
 pub fn router(server: Arc<Server>, options: Options) -> Router {
+    router_with_local_uploads(server, options, false)
+}
+
+fn router_with_local_uploads(
+    server: Arc<Server>,
+    options: Options,
+    allow_local_uploads: bool,
+) -> Router {
     let state = HttpState {
         server,
         sessions: Arc::new(Mutex::new(HashMap::new())),
         origins: Arc::new(options.allowed_origins),
         tokens: Arc::new(options.auth_tokens),
         requests: Arc::new(AtomicU64::new(0)),
+        allow_local_uploads,
     };
+    let mcp_route = post(rpc)
+        .delete(delete)
+        .get(|| async { StatusCode::METHOD_NOT_ALLOWED })
+        .options(|| async { StatusCode::NO_CONTENT })
+        .layer(DefaultBodyLimit::max(64 << 20));
+    let build_upload_route =
+        post(upload_build).layer(DefaultBodyLimit::max(uploads::MAX_UPLOAD_SIZE));
     Router::new()
-        .route(
-            "/mcp",
-            post(rpc)
-                .delete(delete)
-                .get(|| async { StatusCode::METHOD_NOT_ALLOWED })
-                .options(|| async { StatusCode::NO_CONTENT }),
-        )
+        .route("/mcp", mcp_route)
+        .route("/v1/builds/upload", build_upload_route)
         .route("/healthz", get(|| async { (StatusCode::OK, "ok") }))
         .route("/metrics", get(metrics))
-        .layer(DefaultBodyLimit::max(64 << 20))
         .with_state(state)
 }
 pub async fn serve(server: Arc<Server>, addr: &str, options: Options) -> Result<()> {
@@ -287,5 +351,129 @@ mod tests {
         let response = app().oneshot(req).await.unwrap();
         assert_eq!(response.status(), StatusCode::OK);
         assert!(response.headers().contains_key("mcp-session-id"));
+    }
+
+    #[tokio::test]
+    async fn binary_build_upload_requires_auth_and_completes_one_shot_flow() {
+        use crate::client::ApiClient;
+        use httpmock::{
+            Method::{PATCH, POST, PUT},
+            MockServer,
+        };
+
+        let unauth = axum::http::Request::builder()
+            .method("POST")
+            .uri("/v1/builds/upload?app_id=1&version=0.0.1&build_number=1&file_name=Shiori.ipa")
+            .body(Body::from("ipa-bytes"))
+            .unwrap();
+        assert_eq!(
+            app().oneshot(unauth).await.unwrap().status(),
+            StatusCode::UNAUTHORIZED
+        );
+
+        let apple = MockServer::start_async().await;
+        let create_upload = apple
+            .mock_async(|when, then| {
+                when.method(POST).path("/v1/buildUploads").json_body(json!({
+                    "data": {
+                        "type": "buildUploads",
+                        "attributes": {
+                            "cfBundleShortVersionString": "0.0.1",
+                            "cfBundleVersion": "1",
+                            "platform": "IOS"
+                        },
+                        "relationships": {
+                            "app": { "data": { "type": "apps", "id": "APP99" } }
+                        }
+                    }
+                }));
+                then.status(201)
+                    .json_body(json!({ "data": { "id": "UP1", "type": "buildUploads" } }));
+            })
+            .await;
+        let payload = b"shiori-ipa-binary-content";
+        let expected_md5 = format!("{:x}", md5::compute(payload));
+        let reserve = apple
+            .mock_async(|when, then| {
+                when.method(POST).path("/v1/buildUploadFiles");
+                then.status(201).json_body(json!({
+                    "data": {
+                        "id": "FILE1",
+                        "type": "buildUploadFiles",
+                        "attributes": {
+                            "uploadOperations": [{
+                                "method": "PUT",
+                                "url": apple.url("/chunk"),
+                                "offset": 0,
+                                "length": payload.len()
+                            }]
+                        }
+                    }
+                }));
+            })
+            .await;
+        let chunk = apple
+            .mock_async(|when, then| {
+                when.method(PUT)
+                    .path("/chunk")
+                    .body("shiori-ipa-binary-content");
+                then.status(200);
+            })
+            .await;
+        let commit = apple
+            .mock_async(|when, then| {
+                when.method(PATCH)
+                    .path("/v1/buildUploadFiles/FILE1")
+                    .json_body(json!({
+                        "data": {
+                            "type": "buildUploadFiles",
+                            "id": "FILE1",
+                            "attributes": {
+                                "uploaded": true,
+                                "sourceFileChecksums": {
+                                    "file": { "hash": expected_md5, "algorithm": "MD5" }
+                                }
+                            }
+                        }
+                    }));
+                then.status(200)
+                    .json_body(json!({ "data": { "id": "FILE1", "type": "buildUploadFiles" } }));
+            })
+            .await;
+
+        let router = router_with_local_uploads(
+            Arc::new(Server {
+                api: Some(ApiClient::with_endpoint(&apple.base_url()).unwrap()),
+                reviewer: None,
+                developer: None,
+            }),
+            Options {
+                allowed_origins: Vec::new(),
+                auth_tokens: vec!["secret-test".into()],
+            },
+            true,
+        );
+        let req = axum::http::Request::builder()
+            .method("POST")
+            .uri("/v1/builds/upload?app_id=APP99&version=0.0.1&build_number=1&platform=IOS&file_name=Shiori.ipa")
+            .header("authorization", "Bearer secret-test")
+            .header("content-type", "application/octet-stream")
+            .body(Body::from(payload.as_slice()))
+            .unwrap();
+        let response = router.oneshot(req).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(response.into_body(), 1024 * 1024)
+            .await
+            .unwrap();
+        let receipt: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(receipt["build_upload_id"], "UP1");
+        assert_eq!(receipt["build_upload_file_id"], "FILE1");
+        assert_eq!(receipt["file_name"], "Shiori.ipa");
+        assert_eq!(receipt["bytes"], payload.len());
+        assert_eq!(receipt["md5"], expected_md5);
+        create_upload.assert_calls_async(1).await;
+        reserve.assert_calls_async(1).await;
+        chunk.assert_calls_async(1).await;
+        commit.assert_calls_async(1).await;
     }
 }
