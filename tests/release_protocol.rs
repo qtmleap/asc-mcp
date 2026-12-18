@@ -30,13 +30,14 @@ fn release_tool_is_listed_only_with_api() {
     let listed = names(&api);
     assert_eq!(
         listed.len(),
-        356 + asc_mcp::provisioning::TOOLS_COUNT + usize::from(cfg!(unix))
+        356 + asc_mcp::provisioning::TOOLS_COUNT + 1 + usize::from(cfg!(unix))
     );
     for tool_name in [
         "create_bundle_id",
         "create_profile",
         "get_profile",
         "delete_profile",
+        "upload_build",
     ] {
         assert!(listed.iter().any(|name| name == tool_name), "{tool_name}");
         assert!(
