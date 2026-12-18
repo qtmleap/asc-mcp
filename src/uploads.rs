@@ -7,6 +7,113 @@ use serde_json::{Value, json};
 use std::{io::Read, path::Path, time::Duration};
 
 pub const MAX_UPLOAD_SIZE: usize = 600 * 1024 * 1024;
+pub const UPLOAD_BUILD_NAME: &str = "upload_build";
+
+pub fn upload_build_tool() -> Value {
+    json!({
+        "name": UPLOAD_BUILD_NAME,
+        "title": "Upload Build to TestFlight",
+        "description": "One-shot binary build upload (.ipa / .pkg) to App Store Connect / TestFlight. Creates a buildUploads record (unless build_upload_id is provided), reserves buildUploadFiles, uploads all chunks to Apple's signed storage URLs, and commits with an MD5 checksum. Provide exactly one of file_path or file_data_base64.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "app_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128,
+                    "description": "App Store Connect App ID (required when build_upload_id is omitted)."
+                },
+                "version": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64,
+                    "description": "CFBundleShortVersionString (e.g. 0.0.1). Required when build_upload_id is omitted."
+                },
+                "build_number": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64,
+                    "description": "CFBundleVersion (e.g. 1). Required when build_upload_id is omitted."
+                },
+                "platform": {
+                    "type": "string",
+                    "enum": BUILD_PLATFORMS,
+                    "default": "IOS",
+                    "description": "Target platform: IOS, MAC_OS, TV_OS, or VISION_OS."
+                },
+                "build_upload_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128,
+                    "description": "Optional existing buildUploads resource ID. When set, skips creating a new buildUploads record."
+                },
+                "file_name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255,
+                    "description": "Artifact filename (e.g. Shiori.ipa)."
+                },
+                "file_path": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Path to a local/mounted .ipa or .pkg file readable by the server. Provide exactly one of file_path or file_data_base64."
+                },
+                "file_data_base64": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Base64-encoded binary contents of the .ipa or .pkg file. Provide exactly one of file_path or file_data_base64."
+                },
+                "uti": {
+                    "type": "string",
+                    "enum": BUILD_UTIS,
+                    "default": "com.apple.ipa",
+                    "description": "Uniform Type Identifier for the build file (default: com.apple.ipa)."
+                },
+                "asset_type": {
+                    "type": "string",
+                    "enum": BUILD_ASSET_TYPES,
+                    "default": "ASSET",
+                    "description": "Asset type: ASSET, ASSET_DESCRIPTION, or ASSET_SPI."
+                }
+            },
+            "required": ["file_name"],
+            "additionalProperties": false
+        },
+        "annotations": {
+            "readOnlyHint": false,
+            "destructiveHint": false,
+            "idempotentHint": false,
+            "openWorldHint": true
+        }
+    })
+}
+
+pub async fn call_upload_build(client: &ApiClient, args: &Value) -> Result<Value> {
+    call_upload_build_inner(client, args, false).await
+}
+
+pub(crate) async fn call_upload_build_inner(
+    client: &ApiClient,
+    args: &Value,
+    allow_local: bool,
+) -> Result<Value> {
+    let opt = |key: &str| -> Result<Option<String>> {
+        let s = string(args, key)?;
+        Ok((!s.trim().is_empty()).then(|| s.trim().to_owned()))
+    };
+    let req = BuildBinaryUploadRequest {
+        build_upload_id: opt("build_upload_id")?,
+        app_id: opt("app_id")?,
+        version: opt("version")?,
+        build_number: opt("build_number")?,
+        platform: opt("platform")?,
+        file_name: required(args, "file_name")?.to_owned(),
+        uti: opt("uti")?,
+        asset_type: opt("asset_type")?,
+    };
+    let body = load_body(args)?;
+    upload_build_binary_inner(client, &req, &body, allow_local).await
+}
 fn string<'a>(args: &'a Value, key: &str) -> Result<&'a str> {
     match args.get(key) {
         None | Some(Value::Null) => Ok(""),
@@ -870,5 +977,91 @@ mod tests {
                     .is_err()
             );
         }
+    }
+
+    #[tokio::test]
+    async fn mcp_upload_build_completes_one_shot_base64_and_file_path() {
+        let apple = MockServer::start_async().await;
+        let payload = b"shiori-mcp-ipa-bytes";
+        let expected_md5 = format!("{:x}", md5::compute(payload));
+
+        let create_upload = apple
+            .mock_async(|when, then| {
+                when.method(POST).path("/v1/buildUploads").json_body(json!({
+                    "data": {
+                        "type": "buildUploads",
+                        "attributes": {
+                            "cfBundleShortVersionString": "0.0.1",
+                            "cfBundleVersion": "1",
+                            "platform": "IOS"
+                        },
+                        "relationships": {
+                            "app": { "data": { "type": "apps", "id": "APP42" } }
+                        }
+                    }
+                }));
+                then.status(201)
+                    .json_body(json!({ "data": { "id": "UP42", "type": "buildUploads" } }));
+            })
+            .await;
+        let reserve = apple
+            .mock_async(|when, then| {
+                when.method(POST).path("/v1/buildUploadFiles");
+                then.status(201).json_body(json!({
+                    "data": {
+                        "id": "FILE42",
+                        "type": "buildUploadFiles",
+                        "attributes": {
+                            "uploadOperations": [{
+                                "method": "PUT",
+                                "url": apple.url("/mcp-chunk"),
+                                "offset": 0,
+                                "length": payload.len()
+                            }]
+                        }
+                    }
+                }));
+            })
+            .await;
+        let chunk = apple
+            .mock_async(|when, then| {
+                when.method(PUT)
+                    .path("/mcp-chunk")
+                    .body("shiori-mcp-ipa-bytes");
+                then.status(200);
+            })
+            .await;
+        let commit = apple
+            .mock_async(|when, then| {
+                when.method(PATCH).path("/v1/buildUploadFiles/FILE42");
+                then.status(200)
+                    .json_body(json!({ "data": { "id": "FILE42", "type": "buildUploadFiles" } }));
+            })
+            .await;
+
+        let client = ApiClient::with_endpoint(&apple.base_url()).unwrap();
+        let receipt = call_upload_build_inner(
+            &client,
+            &json!({
+                "app_id": "APP42",
+                "version": "0.0.1",
+                "build_number": "1",
+                "platform": "IOS",
+                "file_name": "Shiori.ipa",
+                "file_data_base64": general_purpose::STANDARD.encode(payload)
+            }),
+            true,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(receipt["build_upload_id"], "UP42");
+        assert_eq!(receipt["build_upload_file_id"], "FILE42");
+        assert_eq!(receipt["bytes"], payload.len());
+        assert_eq!(receipt["md5"], expected_md5);
+        create_upload.assert_calls_async(1).await;
+        reserve.assert_calls_async(1).await;
+        chunk.assert_calls_async(1).await;
+        commit.assert_calls_async(1).await;
     }
 }

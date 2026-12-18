@@ -224,14 +224,6 @@ fn string_list(args: &Value, key: &str, required_nonempty: bool) -> Result<Vec<S
     Ok(out)
 }
 
-fn mcp_result(value: Value) -> Value {
-    let text = serde_json::to_string_pretty(&value).unwrap_or_else(|_| value.to_string());
-    json!({
-        "content": [{ "type": "text", "text": text }],
-        "structuredContent": value
-    })
-}
-
 pub async fn call(client: &ApiClient, name: &str, args: &Value) -> Result<Value> {
     match name {
         "create_bundle_id" => {
@@ -261,10 +253,9 @@ pub async fn call(client: &ApiClient, name: &str, args: &Value) -> Result<Value>
                     }
                 }
             });
-            let response = client
+            client
                 .request("POST", "/v1/bundleIds", Vec::new(), Some(body))
-                .await?;
-            Ok(mcp_result(response))
+                .await
         }
         "create_profile" => {
             let profile_name = required_string(args, "name", 255)?;
@@ -314,10 +305,9 @@ pub async fn call(client: &ApiClient, name: &str, args: &Value) -> Result<Value>
                     "relationships": Value::Object(relationships)
                 }
             });
-            let response = client
+            client
                 .request("POST", "/v1/profiles", Vec::new(), Some(body))
-                .await?;
-            Ok(mcp_result(response))
+                .await
         }
         "get_profile" => {
             let profile_id =
@@ -336,23 +326,21 @@ pub async fn call(client: &ApiClient, name: &str, args: &Value) -> Result<Value>
                     query.push(("include".into(), valid.join(",")));
                 }
             }
-            let response = client
+            client
                 .request("GET", &format!("/v1/profiles/{profile_id}"), query, None)
-                .await?;
-            Ok(mcp_result(response))
+                .await
         }
         "delete_profile" => {
             let profile_id =
                 validate_resource_id(required_string(args, "profile_id", 128)?, "profile_id")?;
-            let response = client
+            client
                 .request(
                     "DELETE",
                     &format!("/v1/profiles/{profile_id}"),
                     Vec::new(),
                     None,
                 )
-                .await?;
-            Ok(mcp_result(response))
+                .await
         }
         _ => bail!("unknown provisioning tool: {name}"),
     }
@@ -393,7 +381,7 @@ mod tests {
         .await
         .unwrap();
         req.assert_calls(1);
-        assert_eq!(res["structuredContent"]["data"]["id"], "BID123");
+        assert_eq!(res["data"]["id"], "BID123");
     }
 
     #[tokio::test]
@@ -435,7 +423,7 @@ mod tests {
         .await
         .unwrap();
         req.assert_calls(1);
-        assert_eq!(res["structuredContent"]["data"]["id"], "PROF1");
+        assert_eq!(res["data"]["id"], "PROF1");
     }
 
     #[tokio::test]
@@ -460,11 +448,11 @@ mod tests {
         )
         .await
         .unwrap();
-        assert_eq!(got["structuredContent"]["data"]["id"], "PROF1");
+        assert_eq!(got["data"]["id"], "PROF1");
         let deleted = call(&client, "delete_profile", &json!({ "profile_id": "PROF1" }))
             .await
             .unwrap();
-        assert_eq!(deleted["structuredContent"]["status"], "success");
+        assert_eq!(deleted["status"], "success");
         get_mock.assert_calls(1);
         del_mock.assert_calls(1);
     }
