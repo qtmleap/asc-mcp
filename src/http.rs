@@ -250,7 +250,7 @@ fn router_with_local_uploads(
         .delete(delete)
         .get(|| async { StatusCode::METHOD_NOT_ALLOWED })
         .options(|| async { StatusCode::NO_CONTENT })
-        .layer(DefaultBodyLimit::max(64 << 20));
+        .layer(DefaultBodyLimit::max(256 << 20));
     let build_upload_route =
         post(upload_build).layer(DefaultBodyLimit::max(uploads::MAX_UPLOAD_SIZE));
     Router::new()

@@ -69,6 +69,7 @@ impl Server {
         }
         if self.api.is_some() {
             tools.extend(provisioning::tools());
+            tools.push(uploads::upload_build_tool());
         }
         if cfg!(unix) && self.api.is_some() {
             tools.push(release::tool());
@@ -112,6 +113,9 @@ impl Server {
             .ok_or_else(|| anyhow!("public API credentials are not configured"))?;
         if provisioning::handles(name) {
             return provisioning::call(client, name, args).await;
+        }
+        if name == uploads::UPLOAD_BUILD_NAME {
+            return uploads::call_upload_build(client, args).await;
         }
         if name == release::NAME {
             return release::call(client, &release::state_root()?, args).await;
@@ -212,8 +216,14 @@ impl Server {
                     ));
                 }
                 let args = params.get("arguments").cloned().unwrap_or(json!({}));
+                let timeout_secs =
+                    if matches!(name, uploads::UPLOAD_BUILD_NAME | "upload_build_file") {
+                        600
+                    } else {
+                        180
+                    };
                 let call = tokio::time::timeout(
-                    std::time::Duration::from_secs(180),
+                    std::time::Duration::from_secs(timeout_secs),
                     self.call(name, &args),
                 )
                 .await;
