@@ -12,6 +12,7 @@ fn server_for(mock: &MockServer) -> Server {
     Server {
         api: Some(ApiClient::with_endpoint(&mock.base_url()).unwrap()),
         reviewer: None,
+        developer: None,
     }
 }
 fn gzip(text: &str) -> Vec<u8> {
@@ -218,7 +219,15 @@ async fn correction_replaces_the_entire_date_partition_including_removed_dimensi
 async fn tools_are_listed_read_only_with_app_id_required_and_legacy_catalogue_kept() {
     let m = MockServer::start_async().await;
     let tools = server_for(&m).tools();
-    assert_eq!(tools.len(), 367);
+    let catalogue = asc_mcp::catalog::tools().len();
+    assert_eq!(catalogue, 367);
+    assert_eq!(
+        tools.len(),
+        catalogue + asc_mcp::provisioning::TOOLS_COUNT + 1 + usize::from(cfg!(unix))
+    );
+    if cfg!(unix) {
+        assert_eq!(tools.len(), 373);
+    }
     for name in ["get_app_usage_report", "get_app_crash_report"] {
         let t = tools.iter().find(|t| t["name"] == name).expect(name);
         assert_eq!(t["inputSchema"]["required"], json!(["app_id"]));
