@@ -220,11 +220,14 @@ async fn tools_are_listed_read_only_with_app_id_required_and_legacy_catalogue_ke
     let m = MockServer::start_async().await;
     let tools = server_for(&m).tools();
     let catalogue = asc_mcp::catalog::tools().len();
-    assert_eq!(catalogue, 365);
+    assert_eq!(catalogue, 367);
     assert_eq!(
         tools.len(),
         catalogue + asc_mcp::provisioning::TOOLS_COUNT + 1 + usize::from(cfg!(unix))
     );
+    if cfg!(unix) {
+        assert_eq!(tools.len(), 373);
+    }
     for name in ["get_app_usage_report", "get_app_crash_report"] {
         let t = tools.iter().find(|t| t["name"] == name).expect(name);
         assert_eq!(t["inputSchema"]["required"], json!(["app_id"]));

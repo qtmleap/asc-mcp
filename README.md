@@ -62,7 +62,7 @@ Choosing the role:
   role cannot be edited, so revoke and regenerate to change them.
 - **App Manager** covers metadata, build selection and review submission.
   Developer can upload builds but cannot submit for review.
-- App Manager does not cover all 365 public API tools. Finance, user and provisioning areas
+- App Manager does not cover all 367 public API tools. Finance, user and provisioning areas
   follow Apple's role table. For financial-report-only use, choose Finance access;
   Admin also permits it but grants broader permissions. Apple's web-report roles
   are Account Holder, Admin and Finance;
@@ -215,7 +215,7 @@ stack reach the service at `http://asc-mcp:8080/mcp`.
 
 | Area | Needs | Notes |
 | --- | --- | --- |
-| 365 public API catalogue tools: metadata, versions, review submission, screenshots, TestFlight, provisioning, commerce, Game Center, reports, Xcode Cloud | Team Key with a role that permits the endpoint | The 356 upstream tool names plus nine [native additions](#native-api-additions) |
+| 367 public API catalogue tools: metadata, versions, review submission, screenshots, TestFlight, provisioning, commerce, Game Center, reports, Xcode Cloud | Team Key with a role that permits the endpoint | The 356 upstream tool names plus eleven [native additions](#native-api-additions) |
 | Provisioning tools (`create_bundle_id`, `create_profile`, `get_profile`, `delete_profile`) and `upload_build` | Team Key with a role that permits the endpoint | Additional tools when API credentials are configured |
 | Apple crash and usage reports | Team Key; Admin to create the report request | `get_app_usage_report`, `get_app_crash_report`; [details](#apple-crash-and-usage-reports) |
 | Manual iOS release: preview and confirm publication of an approved version | Team Key; macOS or Linux; persistent writable state | Additional `release_app_store_version` tool when API credentials are configured; [usage and recovery](docs/manual-release.md) |
@@ -240,7 +240,7 @@ Tool-by-tool behaviour and recovery: [docs/rust-reviewer.md](docs/rust-reviewer.
 
 ### Native API additions
 
-Nine native tools bring the public catalogue to **365 tools**:
+Eleven native tools bring the public catalogue to **367 tools**:
 
 - `get_app_store_version_build` reads the selected build;
   `set_app_store_version_build` selects a processed, eligible build and returns
@@ -254,6 +254,17 @@ Nine native tools bring the public catalogue to **365 tools**:
 - `list_app_price_schedule_prices` reads back `MANUAL` or `AUTOMATIC` prices.
 - `get_app_usage_report` and `get_app_crash_report` read Apple analytics reports
   ([below](#apple-crash-and-usage-reports)).
+- `add_builds_to_beta_group` additively links existing builds (`build_ids`,
+  nonempty) to a TestFlight beta group, preserving existing membership, and
+  returns `{"status":"success"}` on 204. Read back with `list_beta_groups`
+  (include builds; embedded results may be partial) or `list_builds` filtered by
+  `betaGroups` before retrying an uncertain write.
+- `create_beta_build_notification` (`build_id`) notifies all assigned, eligible
+  TestFlight testers; it does not guarantee delivery. It is non-idempotent and
+  never retried. Only a 201 with a `buildBetaNotifications` resource is success;
+  a malformed 2xx, timeout or transport failure is an uncertain outcome
+  (reconcile with `get_build`/`list_builds`), while Apple 409/422/429/5xx errors
+  keep bounded structured details.
 
 Repairs to existing tools: `set_app_price_schedule` sends Apple `${price-N}`
 inline IDs and requires non-empty `prices` (free uses the zero-price point).
@@ -298,7 +309,7 @@ Apple's compatibility guarantees. Details:
 
 | Area | Upstream `antisynthesis/asc-mcp` | This fork |
 | --- | --- | --- |
-| Official API | 356 tools | Same tool names plus nine native additions (365); several Apple-schema repairs, unsupported arguments reported as errors, JSON text plus structured results |
+| Official API | 356 tools | Same tool names plus eleven native additions (367); several Apple-schema repairs, unsupported arguments reported as errors, JSON text plus structured results |
 | App Review conversations | Official submission/review-information tools only | Session-based status, rejection details, Apple messages, update monitoring, verified replies, App Privacy |
 | Reviewer session | Not applicable (`.p8`/Key ID/Issuer ID only) | Native Apple login/import, private persisted cookies, optional Keychain renewal |
 | Reply recovery | None | Durable attempt records, GET-only confirmation, explicit unsent-draft recovery |
