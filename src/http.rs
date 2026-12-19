@@ -1,6 +1,7 @@
 //! Streamable HTTP transport. Authentication and origin checks precede dispatch;
 //! no optional SSE channel is advertised because the server emits no pushes.
 use crate::{
+    notary::LocalFilePolicy,
     protocol::{self, META_VERSION, Server, Session},
     uploads::{self, BuildBinaryUploadRequest},
 };
@@ -33,11 +34,14 @@ struct HttpState {
     tokens: Arc<Vec<String>>,
     requests: Arc<AtomicU64>,
     allow_local_uploads: bool,
+    notary_file_policy: Arc<LocalFilePolicy>,
 }
 #[derive(Clone, Default)]
 pub struct Options {
     pub allowed_origins: Vec<String>,
     pub auth_tokens: Vec<String>,
+    /// Local-file notary tool policy; `None` means `Disabled` on HTTP.
+    pub notary_file_policy: Option<LocalFilePolicy>,
 }
 fn valid_token(given: &str, expected: &str) -> bool {
     if given.len() != expected.len() {
@@ -145,7 +149,10 @@ async fn rpc(
         (None, session.clone())
     };
     drop(sessions);
-    let dispatched = state.server.dispatch(&request, &session).await;
+    let dispatched = state
+        .server
+        .dispatch_with_file_policy(&request, &session, Some(&state.notary_file_policy))
+        .await;
     let mut response = match dispatched {
         Some(value) => json_response(StatusCode::OK, value),
         None => StatusCode::ACCEPTED.into_response(),
@@ -245,6 +252,11 @@ fn router_with_local_uploads(
         tokens: Arc::new(options.auth_tokens),
         requests: Arc::new(AtomicU64::new(0)),
         allow_local_uploads,
+        notary_file_policy: Arc::new(
+            options
+                .notary_file_policy
+                .unwrap_or(LocalFilePolicy::Disabled),
+        ),
     };
     let mcp_route = post(rpc)
         .delete(delete)
@@ -317,6 +329,7 @@ mod tests {
             Options {
                 allowed_origins: vec!["https://example.test".into()],
                 auth_tokens: vec!["secret-test".into()],
+                notary_file_policy: None,
             },
         )
     }
@@ -450,6 +463,7 @@ mod tests {
             Options {
                 allowed_origins: Vec::new(),
                 auth_tokens: vec!["secret-test".into()],
+                notary_file_policy: None,
             },
             true,
         );

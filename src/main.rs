@@ -36,6 +36,9 @@ enum Command {
         log_format: String,
         #[arg(long, default_value = "info")]
         log_level: String,
+        /// Directories (platform path-list) that local-file notary tools may use.
+        #[arg(long, env = "ASC_NOTARY_ALLOWED_DIRS")]
+        notary_allowed_dirs: Option<std::ffi::OsString>,
     },
     Tools,
     Validate,
@@ -74,7 +77,7 @@ async fn main() {
 }
 async fn run() -> Result<()> {
     match Cli::parse().command {
-        Command::Serve => stdio(Arc::new(Server::from_env()?)).await,
+        Command::Serve => stdio(Arc::new(Server::from_env_stdio()?)).await,
         Command::ServeHttp {
             addr,
             allowed_origins,
@@ -83,6 +86,7 @@ async fn run() -> Result<()> {
             tls_key,
             log_format,
             log_level,
+            notary_allowed_dirs,
         } => {
             if !["json", "text"].contains(&log_format.as_str())
                 || !["debug", "info", "warn", "error"].contains(&log_level.as_str())
@@ -92,6 +96,9 @@ async fn run() -> Result<()> {
             let options = http::Options {
                 allowed_origins: csv(&allowed_origins),
                 auth_tokens: csv(&auth_tokens),
+                notary_file_policy: Some(asc_mcp::notary::LocalFilePolicy::from_http_config(
+                    notary_allowed_dirs.as_deref(),
+                )?),
             };
             match (tls_cert, tls_key) {
                 (Some(cert), Some(key)) => {
@@ -125,7 +132,7 @@ async fn run() -> Result<()> {
             Ok(())
         }
         Command::Validate => {
-            let s = Server::from_env()?;
+            let s = Server::from_env_stdio()?;
             if s.api.is_none() && s.reviewer.is_none() && s.developer.is_none() {
                 bail!("configure public API credentials, reviewer session or Developer tools")
             };
