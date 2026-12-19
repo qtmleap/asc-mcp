@@ -6,16 +6,30 @@ The runtime catalogue adds fields already accepted by Go but missing from its
 schema, and the subscription-offer fields described below. Original names remain
 available; runtime validation reports legacy arguments which had no implementation.
 
+`release_app_store_version` is a native addition outside the original 356-tool
+catalogue and request fixtures. It is exposed with configured API credentials on
+Unix hosts and uses a separate preview, fresh target verification and durable
+attempt guard. See [manual release](../docs/manual-release.md).
+
 ## Offline compatibility evidence
 
-The 356-tool Go snapshot and request probes remain unchanged. Seven native
-additions are maintained separately in `data/native_tools.json` and
+The 356-tool Go snapshot and request probes remain unchanged. Nine native
+additions are maintained separately in `data/native_tools.json`. Seven
+single-request additions also have request recipes in
 `data/native_request_recipes.json`: `get_app_store_version_build`,
-`set_app_store_version_build`, and `create_screenshot_set`, `get_app_info`, `update_app_info_categories` and
-`list_app_price_schedule_prices` and `set_app_content_rights`. They use the bundled
-Apple OpenAPI build relationship and screenshot-set schemas, with Rust HTTP and
-protocol regression tests. The runtime public catalogue therefore has 363 tools;
-the original Go evidence still covers exactly 356.
+`set_app_store_version_build`, `create_screenshot_set`, `get_app_info`,
+`update_app_info_categories`, `list_app_price_schedule_prices` and
+`set_app_content_rights`. They use the bundled Apple OpenAPI schemas, with Rust
+HTTP and protocol regression tests. The other two, `get_app_usage_report` and
+`get_app_crash_report`, are native multi-request readers of the Analytics Reports
+API covered by their own Rust tests (see [analytics reports](../docs/analytics-reports.md)).
+The runtime public catalogue therefore has 365 tools; the original Go evidence
+still covers exactly 356.
+
+With API credentials configured, the full server surface additionally exposes
+the four provisioning tools (`create_bundle_id`, `create_profile`, `get_profile`,
+`delete_profile`), `upload_build`, and, on Unix hosts, `release_app_store_version`.
+These are outside the 365-tool catalogue and the Go request fixtures.
 
 `migration/export.sh`, run in a separate checkout of the recorded Go revision, installs a temporary, build-tagged capture client and runs
 the original Go handlers through an in-memory HTTP transport. That transport

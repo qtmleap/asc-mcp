@@ -219,6 +219,7 @@ async fn every_submission_stage_returns_safe_recovery_state_without_write_retrie
         let server = Server {
             api: Some(ApiClient::with_endpoint(&host.base_url()).unwrap()),
             reviewer: None,
+            developer: None,
         };
         let reply = server.dispatch(&json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"submit_app_for_review","arguments":{"app_id":"app1","version_id":"v1"},"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}),&Session::default()).await.unwrap();
         let result = &reply["result"];
@@ -375,6 +376,7 @@ async fn protocol_retains_created_draft_and_apple_cause_at_attachment_failure() 
     let server = Server {
         api: Some(ApiClient::with_endpoint(&host.base_url()).unwrap()),
         reviewer: None,
+        developer: None,
     };
     let session = Session::default();
     server.dispatch(&json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"regression","version":"1"}}}), &session).await.unwrap();
