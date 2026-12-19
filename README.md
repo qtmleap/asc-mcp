@@ -62,7 +62,7 @@ Choosing the role:
   role cannot be edited, so revoke and regenerate to change them.
 - **App Manager** covers metadata, build selection and review submission.
   Developer can upload builds but cannot submit for review.
-- App Manager does not cover all 356 tools. Finance, user and provisioning areas
+- App Manager does not cover all 365 public API tools. Finance, user and provisioning areas
   follow Apple's role table. For financial-report-only use, choose Finance access;
   Admin also permits it but grants broader permissions. Apple's web-report roles
   are Account Holder, Admin and Finance;
@@ -215,9 +215,11 @@ stack reach the service at `http://asc-mcp:8080/mcp`.
 
 | Area | Needs | Notes |
 | --- | --- | --- |
-| 356 official API tools: metadata, versions, review submission, screenshots, TestFlight, provisioning, commerce, Game Center, reports, Xcode Cloud | Team Key with a role that permits the endpoint | Same tool names as upstream; see compatibility below |
+| 365 public API catalogue tools: metadata, versions, review submission, screenshots, TestFlight, provisioning, commerce, Game Center, reports, Xcode Cloud | Team Key with a role that permits the endpoint | The 356 upstream tool names plus nine [native additions](#native-api-additions) |
+| Provisioning tools (`create_bundle_id`, `create_profile`, `get_profile`, `delete_profile`) and `upload_build` | Team Key with a role that permits the endpoint | Additional tools when API credentials are configured |
+| Apple crash and usage reports | Team Key; Admin to create the report request | `get_app_usage_report`, `get_app_crash_report`; [details](#apple-crash-and-usage-reports) |
 | Manual iOS release: preview and confirm publication of an approved version | Team Key; macOS or Linux; persistent writable state | Additional `release_app_store_version` tool when API credentials are configured; [usage and recovery](docs/manual-release.md) |
-| 14 reviewer tools: list apps, read versions/submissions/rejections, read and monitor Apple messages, send a reply, confirm or recover it | Reviewer session | Reviewer-only mode needs no API key |
+| 21 session-backed tools: list apps, read versions/submissions/rejections, read and monitor Apple messages, send a reply, confirm or recover it, read and edit App Privacy | Reviewer session | 5 conversation/monitor, 5 status, 4 reply/recovery and 7 [App Privacy](#session-backed-app-privacy-tools) tools; reviewer-only mode needs no API key |
 
 Not implemented: building/archiving/signing an Xcode project (an API `.p8` is not
 a signing key), reply attachments, attachment download, automatic replies.
@@ -236,12 +238,68 @@ Replies use draft, then send, then GET read-back:
 Tool-by-tool behaviour and recovery: [docs/rust-reviewer.md](docs/rust-reviewer.md),
 [docs/rust-login.md](docs/rust-login.md).
 
+### Native API additions
+
+Nine native tools bring the public catalogue to **365 tools**:
+
+- `get_app_store_version_build` reads the selected build;
+  `set_app_store_version_build` selects a processed, eligible build and returns
+  `{"status":"success"}` on 204. Read back the selection before retrying.
+- `create_screenshot_set` creates a display-specific set for a version
+  localization; check `list_screenshot_sets` first, then `upload_app_screenshot`.
+- `set_app_content_rights` records the confirmed publisher declaration.
+- `get_app_info` reads one app info with optional `include` and `fields`;
+  `update_app_info_categories` sets primary and optional secondary categories
+  (IDs from `list_app_categories`).
+- `list_app_price_schedule_prices` reads back `MANUAL` or `AUTOMATIC` prices.
+- `get_app_usage_report` and `get_app_crash_report` read Apple analytics reports
+  ([below](#apple-crash-and-usage-reports)).
+
+Repairs to existing tools: `set_app_price_schedule` sends Apple `${price-N}`
+inline IDs and requires non-empty `prices` (free uses the zero-price point).
+`list_app_store_review_attachments` takes `review_detail_id` (legacy `version_id`
+is an alias of that ID). `update_age_rating_declaration` accepts Apple's newer
+typed fields and rejects unknown arguments, invalid enums and nulls.
+
+Public API failures keep the HTTP status and bounded, sanitized Apple error
+codes, titles, details and source pointers in text and structured content;
+response bodies and headers are never echoed. If `submit_app_for_review` fails
+after creating a draft, its error includes `submission_id`, `completed_steps`,
+`failed_step`, `cause` and `outcome_unknown`; resume with
+`add_review_submission_item` or `submit_review_submission` instead of creating
+another draft. Writes are never retried automatically.
+
+### Apple crash and usage reports
+
+`get_app_usage_report` and `get_app_crash_report` read Apple's Analytics Reports
+API (no SDK in your app) and return parsed sessions, crashes and unique-device
+counts for an `app_id`, optional event `report_date` and `DAILY`/`WEEKLY`/`MONTHLY`
+granularity. An `ONGOING` request must exist first: create it explicitly with
+`create_analytics_report_request` using an Admin key, then allow 24–48 hours.
+Reading never creates requests. Missing data is reported as pending or missing,
+never as zero. Setup, result states, limits and TestFlight alternatives:
+[docs/analytics-reports.md](docs/analytics-reports.md).
+
+### Session-backed App Privacy tools
+
+Apple's public API has no App Privacy questionnaire endpoint. With the reviewer
+session, `get_app_privacy_details` reads the disclosure and publication state;
+`declare_app_privacy_no_data` and `publish_app_privacy_no_data` require
+`confirmation: "DATA_NOT_COLLECTED"`; `set_app_privacy_collection` and
+`publish_app_privacy_collection` replace or publish a complete disclosure matrix
+bound to a fresh `snapshot_digest`; `acknowledge_app_privacy_partial` and
+`acknowledge_app_privacy_published_goal` are GET-only recovery tools. Each write
+is sent once and verified by GET; a durable uncertain-write record blocks later
+writes until a read confirms the state. These use private Iris routes without
+Apple's compatibility guarantees. Details:
+[docs/privacy-collection.md](docs/privacy-collection.md).
+
 ## Differences from upstream
 
 | Area | Upstream `antisynthesis/asc-mcp` | This fork |
 | --- | --- | --- |
-| Official API | 356 tools | Same tool names; several Apple-schema repairs, unsupported arguments reported as errors, JSON text plus structured results |
-| App Review conversations | Official submission/review-information tools only | Session-based status, rejection details, Apple messages, update monitoring, verified replies |
+| Official API | 356 tools | Same tool names plus nine native additions (365); several Apple-schema repairs, unsupported arguments reported as errors, JSON text plus structured results |
+| App Review conversations | Official submission/review-information tools only | Session-based status, rejection details, Apple messages, update monitoring, verified replies, App Privacy |
 | Reviewer session | Not applicable (`.p8`/Key ID/Issuer ID only) | Native Apple login/import, private persisted cookies, optional Keychain renewal |
 | Reply recovery | None | Durable attempt records, GET-only confirmation, explicit unsent-draft recovery |
 | Implementation | Go; Docker, stdio, Streamable HTTP | Rust; same transports, nonroot distroless HTTP service, Compose helpers |

@@ -16,7 +16,8 @@ fn release_tool_is_listed_only_with_api() {
         reviewer: None,
         developer: None,
     };
-    assert_eq!(bare.tools().len(), 356);
+    let catalogue = asc_mcp::catalog::tools().len();
+    assert_eq!(bare.tools().len(), catalogue);
     assert!(
         !names(&bare)
             .iter()
@@ -30,7 +31,7 @@ fn release_tool_is_listed_only_with_api() {
     let listed = names(&api);
     assert_eq!(
         listed.len(),
-        356 + asc_mcp::provisioning::TOOLS_COUNT + 1 + usize::from(cfg!(unix))
+        catalogue + asc_mcp::provisioning::TOOLS_COUNT + 1 + usize::from(cfg!(unix))
     );
     for tool_name in [
         "create_bundle_id",

@@ -87,8 +87,9 @@ validated.
 
 ## Review status tools
 
-Five session-only, read-only tools sit beside the five above (fourteen reviewer tools with the four reply/recovery tools below
-in total). They reuse the same HTTP client, redaction, same-origin/exact-path
+Five session-only, read-only tools sit beside the five above (fourteen reviewer tools with the four reply/recovery tools below;
+twenty-one session-backed tools in total with the seven App Privacy tools in
+[privacy-collection.md](privacy-collection.md)). They reuse the same HTTP client, redaction, same-origin/exact-path
 pagination (max 20 pages, 8 MiB). They never write `state.json`/`messages.json`,
 take the monitor lock, log in, switch teams or send a POST. Live verification
 for the current provider is described below.
@@ -166,7 +167,8 @@ private file modes, concurrency exclusion, and one-attempt uncertain POSTs.
 `reply_app_review_message` (`app_id`, `review_submission_id`, `thread_id`,
 `expected_apple_message_id`, `message`) and `get_app_review_reply_status` (`app_id`,
 `review_submission_id`, `thread_id`) are always listed, so a session-only server exposes
-fourteen reviewer tools (the legacy `reply_reviewer_message` is extra and off by default).
+twenty-one session-backed tools: fourteen reviewer tools plus seven App Privacy tools
+(the legacy `reply_reviewer_message` is extra and off by default).
 
 Flow: take the per-thread private lock (`.reply-<thread>.lock`, non-blocking; a second
 caller gets `reviewer_reply_busy`) → read the durable record (`reply-<thread>.json`, mode
