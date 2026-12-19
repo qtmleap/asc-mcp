@@ -143,6 +143,9 @@ impl Server {
         if name == release::NAME {
             return release::call(client, &release::state_root()?, args).await;
         }
+        if let Some(value) = crate::analytics::handle(client, name, args).await? {
+            return Ok(value);
+        }
         if let Some(value) = uploads::handle(client, name, args).await? {
             return Ok(value);
         }
@@ -270,7 +273,13 @@ impl Server {
                         json!({"content":[{"type":"text","text":serde_json::to_string(&data).unwrap_or_default()}],"structuredContent":if data.is_object(){data}else{json!({"data":data})},"isError":false})
                     }
                     Ok(Err(e)) => {
-                        json!({"content":[{"type":"text","text":e.to_string()}],"isError":true})
+                        let (text, structured) = crate::api_error::public_error(&e);
+                        let mut error =
+                            json!({"content":[{"type":"text","text":text}],"isError":true});
+                        if let Some(data) = structured {
+                            error["structuredContent"] = data;
+                        }
+                        error
                     }
                     Err(_) => {
                         json!({"content":[{"type":"text","text":"Tool call timed out; verify state before retrying any write"}],"isError":true})
@@ -425,7 +434,7 @@ mod tests {
             )
             .await
             .unwrap();
-        assert_eq!(value["result"]["tools"].as_array().unwrap().len(), 356);
+        assert_eq!(value["result"]["tools"].as_array().unwrap().len(), 367);
         assert!(
             s.dispatch(
                 &json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
@@ -547,7 +556,7 @@ mod review_status_tests {
     }
 
     #[tokio::test]
-    async fn reviewer_only_server_exposes_exactly_fourteen_review_tools() {
+    async fn reviewer_only_server_exposes_exactly_twenty_one_review_tools() {
         let mock = MockServer::start();
         let dir = tempfile::tempdir().unwrap();
         let server = Server {
@@ -563,7 +572,15 @@ mod review_status_tests {
             .await
             .unwrap();
         let tools = response["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 14);
+        assert_eq!(tools.len(), 21);
+        for name in [
+            "set_app_privacy_collection",
+            "publish_app_privacy_collection",
+            "acknowledge_app_privacy_partial",
+            "acknowledge_app_privacy_published_goal",
+        ] {
+            assert!(tools.iter().any(|t| t["name"] == name));
+        }
         for name in NEW {
             assert!(tools.iter().any(|t| t["name"] == name), "{name}");
         }
