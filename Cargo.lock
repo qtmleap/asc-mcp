@@ -105,6 +105,7 @@ dependencies = [
  "flate2",
  "fs2",
  "hex",
+ "hmac",
  "httpmock",
  "jsonwebtoken",
  "libc",

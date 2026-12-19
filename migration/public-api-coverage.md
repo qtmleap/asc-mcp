@@ -29,7 +29,10 @@ still covers exactly 356.
 
 With API credentials configured, the full server surface additionally exposes
 the four provisioning tools (`create_bundle_id`, `create_profile`, `get_profile`,
-`delete_profile`), `upload_build`, and, on Unix hosts, `release_app_store_version`.
+`delete_profile`), `upload_build`, the five Apple Notary API v2 tools
+(`submit_notarization`, `list_notarizations`, `get_notarization_status`,
+`get_notarization_log`, `staple_notarization`), and, on Unix hosts,
+`release_app_store_version`.
 These are outside the 367-tool catalogue and the Go request fixtures.
 
 `migration/export.sh`, run in a separate checkout of the recorded Go revision, installs a temporary, build-tagged capture client and runs

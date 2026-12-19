@@ -5,6 +5,7 @@ pub mod catalog;
 pub mod client;
 pub mod developer;
 pub mod http;
+pub mod notary;
 pub mod protocol;
 pub mod provisioning;
 pub mod release;

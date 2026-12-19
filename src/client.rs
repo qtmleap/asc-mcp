@@ -13,12 +13,24 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+mod notary;
+pub use notary::{MAX_NOTARY_API_RESPONSE, NotaryHttpResponse};
+
 const MAX_RESPONSE: usize = 64 * 1024 * 1024;
 #[derive(Clone)]
 pub struct ApiClient {
     pub http: reqwest::Client,
     origin: Url,
+    notary_origin: Url,
+    s3_endpoint: Option<Url>,
+    notary_file_policy: Option<crate::notary::LocalFilePolicy>,
     auth: Arc<Auth>,
+}
+fn is_loopback(url: &Url) -> bool {
+    matches!(
+        url.host_str(),
+        Some("localhost" | "127.0.0.1" | "::1" | "[::1]")
+    )
 }
 enum Auth {
     Key {
@@ -69,6 +81,9 @@ impl ApiClient {
         Ok(Self {
             http: Self::http()?,
             origin: Url::parse("https://api.appstoreconnect.apple.com")?,
+            notary_origin: Url::parse("https://appstoreconnect.apple.com")?,
+            s3_endpoint: None,
+            notary_file_policy: None,
             auth: Arc::new(Auth::Key {
                 issuer: issuer.into(),
                 key_id: key_id.into(),
@@ -81,14 +96,40 @@ impl ApiClient {
     /// Neither the CLI nor MCP arguments expose an endpoint override.
     pub fn with_endpoint(endpoint: &str) -> Result<Self> {
         let origin = Url::parse(endpoint)?;
-        if !matches!(origin.host_str(), Some("localhost" | "127.0.0.1" | "::1")) {
+        if !is_loopback(&origin) {
             bail!("test endpoint must be loopback")
         }
         Ok(Self {
             http: Self::http()?,
+            notary_origin: origin.clone(),
+            s3_endpoint: Some(origin.clone()),
+            notary_file_policy: None,
             origin,
             auth: Arc::new(Auth::Offline),
         })
+    }
+    /// Offline-test-only S3 endpoint override (path-style, loopback only).
+    pub fn with_s3_endpoint(mut self, endpoint: &str) -> Result<Self> {
+        let parsed = Url::parse(endpoint)?;
+        if !self.is_offline_test() || !is_loopback(&parsed) {
+            bail!("S3 test endpoint requires an offline loopback client")
+        }
+        self.s3_endpoint = Some(parsed);
+        Ok(self)
+    }
+    /// Explicit local-file policy (avoids mutating process environment in tests).
+    pub fn with_notary_file_policy(mut self, policy: crate::notary::LocalFilePolicy) -> Self {
+        self.notary_file_policy = Some(policy);
+        self
+    }
+    pub fn is_offline_test(&self) -> bool {
+        matches!(*self.auth, Auth::Offline)
+    }
+    pub fn s3_endpoint(&self) -> Option<&Url> {
+        self.s3_endpoint.as_ref()
+    }
+    pub fn notary_file_policy(&self) -> Option<&crate::notary::LocalFilePolicy> {
+        self.notary_file_policy.as_ref()
     }
     /// The loopback origin of an offline client; `None` for real API clients.
     pub(crate) fn offline_origin(&self) -> Option<&Url> {

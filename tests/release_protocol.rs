@@ -31,7 +31,11 @@ fn release_tool_is_listed_only_with_api() {
     let listed = names(&api);
     assert_eq!(
         listed.len(),
-        catalogue + asc_mcp::provisioning::TOOLS_COUNT + 1 + usize::from(cfg!(unix))
+        catalogue
+            + asc_mcp::provisioning::TOOLS_COUNT
+            + 1
+            + asc_mcp::notary::TOOLS_COUNT
+            + usize::from(cfg!(unix))
     );
     for tool_name in [
         "create_bundle_id",
@@ -39,6 +43,11 @@ fn release_tool_is_listed_only_with_api() {
         "get_profile",
         "delete_profile",
         "upload_build",
+        "submit_notarization",
+        "list_notarizations",
+        "get_notarization_status",
+        "get_notarization_log",
+        "staple_notarization",
     ] {
         assert!(listed.iter().any(|name| name == tool_name), "{tool_name}");
         assert!(

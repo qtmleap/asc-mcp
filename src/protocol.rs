@@ -1,7 +1,7 @@
 //! MCP dispatch shared by stdio and Streamable HTTP transports.
 use crate::{
-    api_tools, catalog, client::ApiClient, developer::DeveloperPortal, provisioning, release,
-    reviewer::Reviewer, uploads,
+    api_tools, catalog, client::ApiClient, developer::DeveloperPortal, notary, provisioning,
+    release, reviewer::Reviewer, uploads,
 };
 use anyhow::{Result, anyhow};
 use serde_json::{Value, json};
@@ -44,6 +44,10 @@ fn modern_stamp(value: &mut Value, cache: bool) {
     }
 }
 impl Server {
+    /// Transport-neutral construction. The notary local-file policy is
+    /// validated by the transport entry point: stdio checks
+    /// `ASC_NOTARY_ALLOWED_DIRS` ([`Self::from_env_stdio`]) while HTTP uses its
+    /// own `--notary-allowed-dirs` value, which overrides the environment.
     pub fn from_env() -> Result<Self> {
         let developer = DeveloperPortal::from_env()?;
         Ok(Self {
@@ -51,6 +55,11 @@ impl Server {
             reviewer: Reviewer::from_env()?,
             developer,
         })
+    }
+    /// stdio construction: fails fast on a malformed `ASC_NOTARY_ALLOWED_DIRS`.
+    pub fn from_env_stdio() -> Result<Self> {
+        notary::LocalFilePolicy::from_env_stdio()?;
+        Self::from_env()
     }
     pub fn tools(&self) -> Vec<Value> {
         // Tool listing does not require credentials. Reviewer-only startup avoids
@@ -70,6 +79,7 @@ impl Server {
         if self.api.is_some() {
             tools.extend(provisioning::tools());
             tools.push(uploads::upload_build_tool());
+            tools.extend(notary::tools());
         }
         if cfg!(unix) && self.api.is_some() {
             tools.push(release::tool());
@@ -77,6 +87,16 @@ impl Server {
         tools
     }
     pub async fn call(&self, name: &str, args: &Value) -> Result<Value> {
+        self.call_with_file_policy(name, args, None).await
+    }
+    /// `file_policy` is the transport's local-file policy for notary tools
+    /// (`None` on stdio: client override or `ASC_NOTARY_ALLOWED_DIRS`).
+    pub async fn call_with_file_policy(
+        &self,
+        name: &str,
+        args: &Value,
+        file_policy: Option<&notary::LocalFilePolicy>,
+    ) -> Result<Value> {
         let tools = self.tools();
         let tool = tools
             .iter()
@@ -114,6 +134,9 @@ impl Server {
         if provisioning::handles(name) {
             return provisioning::call(client, name, args).await;
         }
+        if notary::handles(name) {
+            return notary::call_with_policy(client, name, args, file_policy).await;
+        }
         if name == uploads::UPLOAD_BUILD_NAME {
             return uploads::call_upload_build(client, args).await;
         }
@@ -129,6 +152,14 @@ impl Server {
         api_tools::call(client, name, args).await
     }
     pub async fn dispatch(&self, request: &Value, session: &Session) -> Option<Value> {
+        self.dispatch_with_file_policy(request, session, None).await
+    }
+    pub async fn dispatch_with_file_policy(
+        &self,
+        request: &Value,
+        session: &Session,
+        file_policy: Option<&notary::LocalFilePolicy>,
+    ) -> Option<Value> {
         let id = request.get("id").cloned().unwrap_or(Value::Null);
         let notification = request.get("id").is_none();
         let Some(method) = request.get("method").and_then(Value::as_str) else {
@@ -219,15 +250,16 @@ impl Server {
                     ));
                 }
                 let args = params.get("arguments").cloned().unwrap_or(json!({}));
-                let timeout_secs =
-                    if matches!(name, uploads::UPLOAD_BUILD_NAME | "upload_build_file") {
-                        600
-                    } else {
-                        180
-                    };
+                let timeout_secs = if notary::handles(name) {
+                    notary::dispatch_timeout_secs(name, &args)
+                } else if matches!(name, uploads::UPLOAD_BUILD_NAME | "upload_build_file") {
+                    600
+                } else {
+                    180
+                };
                 let call = tokio::time::timeout(
                     std::time::Duration::from_secs(timeout_secs),
-                    self.call(name, &args),
+                    self.call_with_file_policy(name, &args, file_policy),
                 )
                 .await;
                 let mut value = match call {

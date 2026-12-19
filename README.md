@@ -219,10 +219,37 @@ stack reach the service at `http://asc-mcp:8080/mcp`.
 | Provisioning tools (`create_bundle_id`, `create_profile`, `get_profile`, `delete_profile`) and `upload_build` | Team Key with a role that permits the endpoint | Additional tools when API credentials are configured |
 | Apple crash and usage reports | Team Key; Admin to create the report request | `get_app_usage_report`, `get_app_crash_report`; [details](#apple-crash-and-usage-reports) |
 | Manual iOS release: preview and confirm publication of an approved version | Team Key; macOS or Linux; persistent writable state | Additional `release_app_store_version` tool when API credentials are configured; [usage and recovery](docs/manual-release.md) |
+| 5 Apple Notary API v2 tools: `submit_notarization`, `list_notarizations`, `get_notarization_status`, `get_notarization_log`, `staple_notarization` | Team Key; `staple_notarization` also needs macOS (`xcrun stapler`, `spctl`) | Uploads a `.dmg`/`.zip`/`.pkg` to Apple's S3 (SigV4, no JWT forwarded), optionally waits, and summarizes the developer log; see [Notarization](#notarization) |
 | 21 session-backed tools: list apps, read versions/submissions/rejections, read and monitor Apple messages, send a reply, confirm or recover it, read and edit App Privacy | Reviewer session | 5 conversation/monitor, 5 status, 4 reply/recovery and 7 [App Privacy](#session-backed-app-privacy-tools) tools; reviewer-only mode needs no API key |
 
 Not implemented: building/archiving/signing an Xcode project (an API `.p8` is not
 a signing key), reply attachments, attachment download, automatic replies.
+
+### Notarization
+
+- `submit_notarization` hashes `file_path`, creates the submission, uploads to S3
+  (multipart above 64 MiB, with abort on failure) and returns `submission_id`.
+  With `wait: true` it polls (`timeout_seconds` 10-3600, `poll_interval_seconds`
+  2-300) and attaches an issue summary for `Invalid` / `Rejected`. The submission
+  create call is never retried; after a failure check `list_notarizations` before
+  re-submitting.
+- `list_notarizations` (optional `status`, `limit`), `get_notarization_status` and
+  `get_notarization_log` only talk to Apple. The presigned log URL is never returned.
+- `staple_notarization` runs `xcrun stapler staple`/`validate` and, unless
+  `verify_gatekeeper: false`, `spctl` on a `.dmg`, `.pkg` or `.app`. macOS only.
+- Local-file tools (`submit_notarization`, `staple_notarization`) are
+  **disabled on HTTP** unless `ASC_NOTARY_ALLOWED_DIRS` (or
+  `asc-mcp serve-http --notary-allowed-dirs`, which overrides the variable)
+  lists absolute directories (`:`-separated; `;` on Windows). **stdio also
+  honors `ASC_NOTARY_ALLOWED_DIRS`** when it is set (a malformed value fails at
+  startup); only when it is unset does stdio run unrestricted. Artifacts must
+  lie inside the listed directories, whose every component is opened without
+  following symlinks. In unrestricted stdio mode intermediate directory
+  symlinks in `file_path` *are* resolved (only the final component must not be
+  a symlink). Symlinked artifacts and asc-mcp credential files (API key,
+  reviewer/Developer cookies, `trust.json`, `overlay.json`,
+  `shared-overlay.json` — including hardlinks on Unix via `(dev, ino)`
+  matching; canonical path matching on non-Unix) are always refused.
 
 ### Reply safety
 
