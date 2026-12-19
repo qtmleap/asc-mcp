@@ -23,6 +23,13 @@ use url::Url;
 
 #[cfg(unix)]
 mod fs_safe;
+mod privacy;
+#[cfg(test)]
+mod privacy_collection_tests;
+#[cfg(test)]
+mod privacy_receipt_tests;
+#[cfg(test)]
+mod privacy_tests;
 #[cfg(test)]
 mod recovery_tests;
 #[cfg(test)]
@@ -39,6 +46,17 @@ pub(crate) use shared::{SharedCookie, SharedSessionHandle, SharedSnapshot};
 const MAX_BODY: usize = 8 * 1024 * 1024;
 const MAX_SESSION: usize = 1024 * 1024;
 const ORIGIN: &str = "https://appstoreconnect.apple.com";
+
+#[derive(Clone, Copy)]
+enum ResponsePolicy {
+    StrictJson,
+    PrivacyUsageCreate201,
+}
+
+struct FetchPolicy<'a> {
+    pin: Option<&'a str>,
+    response: ResponsePolicy,
+}
 
 pub struct Reviewer {
     client: Client,
@@ -665,6 +683,7 @@ impl Reviewer {
         }
         let mut tools: Vec<Value> = ops.into_iter().map(|(name,description,required,readonly)| { let props: BTreeMap<_,_> = required.iter().map(|k| (*k,json!({"type":"string"}))).collect(); json!({"name":name,"description":description,"inputSchema":{"type":"object","properties":props,"required":required,"additionalProperties":false},"annotations":{"readOnlyHint":readonly,"openWorldHint":name != "acknowledge_reviewer_updates"}}) }).collect();
         tools.extend(status::tools());
+        tools.extend(privacy::tools());
         tools
     }
 
@@ -849,12 +868,70 @@ impl Reviewer {
         iris: bool,
         pin: Option<&str>,
     ) -> Result<Raw> {
+        self.fetch_with_policy(
+            method,
+            url,
+            payload,
+            csrf,
+            iris,
+            FetchPolicy {
+                pin,
+                response: ResponsePolicy::StrictJson,
+            },
+        )
+        .await
+    }
+
+    async fn pinned_privacy_create(
+        &self,
+        pin: &Pinned,
+        payload: Value,
+    ) -> Result<(Value, HeaderMap)> {
+        let raw = self
+            .fetch_with_policy(
+                Method::POST,
+                self.origin.join("/iris/v1/appDataUsages")?,
+                Some(payload),
+                None,
+                true,
+                FetchPolicy {
+                    pin: Some(&pin.generation),
+                    response: ResponsePolicy::PrivacyUsageCreate201,
+                },
+            )
+            .await?;
+        pin.remember(&raw.cookies);
+        Ok((raw.data, raw.headers))
+    }
+
+    async fn fetch_with_policy(
+        &self,
+        method: Method,
+        url: Url,
+        payload: Option<Value>,
+        csrf: Option<&HeaderMap>,
+        iris: bool,
+        policy: FetchPolicy<'_>,
+    ) -> Result<Raw> {
+        let FetchPolicy {
+            pin,
+            response: policy,
+        } = policy;
         if url.origin() != self.origin.origin()
             || !url.username().is_empty()
             || url.password().is_some()
         {
             bail!("reviewer_untrusted_origin");
         }
+        // Only this pinned collection-create operation can use a completed 201
+        // receipt without JSON. Its caller must still prove the exact GET delta.
+        let privacy_create_receipt = matches!(policy, ResponsePolicy::PrivacyUsageCreate201)
+            && pin.is_some()
+            && iris
+            && method == Method::POST
+            && url.path() == "/iris/v1/appDataUsages"
+            && url.query().is_none()
+            && url.fragment().is_none();
         let snapshot = session::load(self.cookie_path.clone(), self.root.clone()).await?;
         // Fails before sending: a replaced source must never continue a pinned operation.
         if pin.is_some_and(|generation| generation != snapshot.generation) {
@@ -864,7 +941,7 @@ impl Reviewer {
         let mut cookie = reqwest::header::HeaderValue::from_str(&cookie_header(cookies)?)
             .map_err(|_| anyhow::anyhow!("reviewer_session_invalid"))?;
         cookie.set_sensitive(true);
-        let post = method == Method::POST;
+        let write = method != Method::GET;
         let media = if iris {
             "application/vnd.api+json"
         } else {
@@ -878,7 +955,7 @@ impl Reviewer {
             .header("Content-Type", media);
         if iris {
             builder = builder.header("X-Csrf-Itc", "[asc-ui]");
-            if post {
+            if write {
                 builder = builder
                     .header("Origin", self.origin.origin().ascii_serialization())
                     .header("Referer", self.origin.as_str());
@@ -897,7 +974,7 @@ impl Reviewer {
             }
         }
         let mut response = builder.send().await.map_err(|_| {
-            anyhow::anyhow!(if post {
+            anyhow::anyhow!(if write {
                 "delivery_unknown: request interrupted; read the thread before retrying"
             } else {
                 "reviewer_request_failed: HTTP connection failed"
@@ -952,7 +1029,7 @@ impl Reviewer {
             bail!("reviewer_unexpected_redirect: redirect not followed");
         }
         if !status.is_success() {
-            if post && status.is_server_error() {
+            if write && status.is_server_error() {
                 bail!(
                     "delivery_unknown: Apple returned HTTP {}; read the thread before retrying",
                     status.as_u16()
@@ -962,7 +1039,7 @@ impl Reviewer {
         }
         let mut headers = response.headers().clone();
         headers.remove(reqwest::header::SET_COOKIE);
-        if iris && post {
+        if iris && write {
             headers.insert(
                 "x-asc-mcp-status",
                 reqwest::header::HeaderValue::from_str(status.as_str()).unwrap(),
@@ -970,36 +1047,53 @@ impl Reviewer {
         }
         let mut bytes = Vec::new();
         while let Some(chunk) = response.chunk().await.map_err(|_| {
-            anyhow::anyhow!(if post {
-                "delivery_unknown: interrupted response"
+            anyhow::anyhow!(if write {
+                format!(
+                    "delivery_unknown: interrupted response; HTTP {}",
+                    status.as_u16()
+                )
             } else {
-                "reviewer_response_invalid"
+                "reviewer_response_invalid".into()
             })
         })? {
             if chunk.len() > MAX_BODY - bytes.len() {
                 bail!(
                     "{}",
-                    if post {
-                        "delivery_unknown: oversized response"
+                    if write {
+                        format!(
+                            "delivery_unknown: oversized response; HTTP {}",
+                            status.as_u16()
+                        )
                     } else {
-                        "reviewer_response_invalid: oversized response"
+                        "reviewer_response_invalid: oversized response".into()
                     }
                 );
             }
             bytes.extend_from_slice(&chunk);
         }
-        if iris && post && bytes.is_empty() {
+        if iris && write && bytes.is_empty() {
             return Ok(Raw {
                 data: json!({"data":null}),
                 headers,
                 cookies: redaction_cookies,
             });
         }
-        let data = serde_json::from_slice(&bytes).map_err(|_| {
-            anyhow::anyhow!(if post {
-                "delivery_unknown: invalid JSON response"
+        let parsed = serde_json::from_slice(&bytes);
+        if parsed.is_err() && privacy_create_receipt && status.as_u16() == 201 {
+            return Ok(Raw {
+                data: json!({"data":null}),
+                headers,
+                cookies: redaction_cookies,
+            });
+        }
+        let data = parsed.map_err(|_| {
+            anyhow::anyhow!(if write {
+                format!(
+                    "delivery_unknown: invalid JSON response; HTTP {}",
+                    status.as_u16()
+                )
             } else {
-                "reviewer_response_invalid: expected JSON"
+                "reviewer_response_invalid: expected JSON".into()
             })
         })?;
         Ok(Raw {
@@ -1106,6 +1200,17 @@ impl Reviewer {
             .find(|t| t["name"] == name)
             .context("unknown reviewer tool")?;
         let object = args.as_object().context("invalid arguments")?;
+        // Collection schemas contain arrays and booleans; their strict typed parser
+        // validates every field instead of the legacy string-only argument helper.
+        if matches!(
+            name,
+            "set_app_privacy_collection"
+                | "publish_app_privacy_collection"
+                | "acknowledge_app_privacy_partial"
+                | "acknowledge_app_privacy_published_goal"
+        ) {
+            return self.privacy_call(name, args).await;
+        }
         let required = tool["inputSchema"]["required"].as_array().unwrap();
         if object.len() != required.len() {
             bail!("invalid arguments");
@@ -1115,6 +1220,7 @@ impl Reviewer {
         }
         match name {
             n if status::NAMES.contains(&n) => self.status_call(n, args, api_configured).await,
+            n if privacy::NAMES.contains(&n) => self.privacy_call(n, args).await,
             "check_reviewer_updates" => self.check_updates().await,
             "acknowledge_reviewer_updates" => self.acknowledge(arg(args, "snapshot_token")?),
             "list_reviewer_threads" => {

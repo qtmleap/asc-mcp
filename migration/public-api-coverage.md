@@ -13,6 +13,24 @@ attempt guard. See [manual release](../docs/manual-release.md).
 
 ## Offline compatibility evidence
 
+The 356-tool Go snapshot and request probes remain unchanged. Nine native
+additions are maintained separately in `data/native_tools.json`. Seven
+single-request additions also have request recipes in
+`data/native_request_recipes.json`: `get_app_store_version_build`,
+`set_app_store_version_build`, `create_screenshot_set`, `get_app_info`,
+`update_app_info_categories`, `list_app_price_schedule_prices` and
+`set_app_content_rights`. They use the bundled Apple OpenAPI schemas, with Rust
+HTTP and protocol regression tests. The other two, `get_app_usage_report` and
+`get_app_crash_report`, are native multi-request readers of the Analytics Reports
+API covered by their own Rust tests (see [analytics reports](../docs/analytics-reports.md)).
+The runtime public catalogue therefore has 365 tools; the original Go evidence
+still covers exactly 356.
+
+With API credentials configured, the full server surface additionally exposes
+the four provisioning tools (`create_bundle_id`, `create_profile`, `get_profile`,
+`delete_profile`), `upload_build`, and, on Unix hosts, `release_app_store_version`.
+These are outside the 365-tool catalogue and the Go request fixtures.
+
 `migration/export.sh`, run in a separate checkout of the recorded Go revision, installs a temporary, build-tagged capture client and runs
 the original Go handlers through an in-memory HTTP transport. That transport
 always returns HTTP 400 and never opens a socket. The temporary Go API file is
@@ -57,6 +75,20 @@ The primary specification is `doc/references/apple-asc/openapi.oas.json`:
 - `AgeRatingDeclarationUpdateRequest` explicitly defines `horrorOrFearThemes`.
   The legacy `horror_or_fear_themes` argument, decoded but never assigned by Go,
   is now mapped with the enum values in Apple's schema.
+
+- `AppPriceScheduleCreateRequest` inline `appPrices` are referenced by local
+  `${price-N}` IDs in both `manualPrices` and `included`; the Go fixtures' bare
+  `price-N` is corrected at runtime only. `prices` is required and non-empty
+  (free means the zero-price app price point).
+- `list_app_store_review_attachments`: the Go `version_id` was already the
+  `appStoreReviewDetails` ID. `review_detail_id` is the new name; `version_id` is
+  a legacy alias and conflicting values are errors.
+- The age-rating tool also forwards the remaining typed
+  `AgeRatingDeclarationUpdateRequest` attributes (excluding deprecated
+  `ageRatingOverride`), rejecting unknown arguments, invalid enums and nulls.
+- `get_app_availability` already targets `/v1/apps/{id}/appAvailabilityV2`;
+  territories are read with `list_territory_availabilities` (v2).
+- Apple's public API has no App Privacy questionnaire endpoint; it is UI-only.
 
 Alias conflicts are errors. The unchanged Go fixtures exercise baseline
 `build_request`; separate regression tests exercise runtime `prepare_request`
