@@ -43,6 +43,12 @@ the client and `asc-mcp` on the same network. Use an absolute
 `ASC_MCP_SOURCE_DIR` and `ASC_MCP_CONFIG_DIR` if its working directory differs
 from this checkout.
 
+A parent Compose file can instead use `extends` with this file and service. Pass
+`--env-file ~/.config/asc-mcp/runtime.env` to every parent `docker compose` command,
+as `compose.sh` here does. The service's `env_file` alone does not supply values
+for Compose interpolation: without the flag, `ASC_MCP_UID`/`ASC_MCP_GID` fall back
+to 65532 and the renewal wait to 30, even if `runtime.env` sets it to 0.
+
 ## Authentication and persistent state
 
 The setup helper generates the local HTTP bearer token; it does not log in to
@@ -67,14 +73,16 @@ On macOS, install the native host helper and enroll once:
 cargo build --release --locked
 ./script/macos/install-renewal-agent.sh --binary "$PWD/target/release/asc-mcp"
 ./script/docker/reviewer-login.sh standalone --fresh
-ASC_REVIEW_RENEWAL_WAIT_SECS=30 ./script/docker/compose.sh standalone up -d --build asc-mcp
+./script/docker/compose.sh standalone up -d --build asc-mcp
 ```
 
 Use `stack` instead of `standalone` for the shared LocalGPT deployment.
 
-The helper remembers the confirmed Apple ID and team, saves the confirmed password in macOS Keychain and reuses trusted-device cookies. Its LaunchAgent checks periodically and wakes on the advisory renewal marker. Persist `ASC_REVIEW_RENEWAL_WAIT_SECS=30` in private `runtime.env` across later service recreation. Docker credentials stay read-only; Keychain and login trust stay on the host.
+The helper remembers the confirmed Apple ID and team, saves the confirmed password in macOS Keychain and reuses trusted-device cookies. Its LaunchAgent checks periodically and wakes on the advisory renewal marker. Docker credentials stay read-only; Keychain and login trust stay on the host.
 
 Required verification, rejected credentials, unavailable Keychain access and team changes produce a sanitized user-action state and stop automatic password attempts. Re-run interactive login when required; `--fresh` enrolls a replacement password. Never pass passwords/codes through chat, MCP arguments, argv or environment. The service waits at most 30 seconds and replays GET once, never POST.
+
+Compose enables this wait by default (`ASC_REVIEW_RENEWAL_WAIT_SECS=30`, the maximum). Without the macOS agent, including on Linux, an expired session makes a read wait the full 30 seconds before failing; set `ASC_REVIEW_RENEWAL_WAIT_SECS=0` in private `runtime.env` and recreate the service to disable the marker and wait.
 
 Linux retains `./script/docker/reviewer-login.sh stack` (or `standalone`) in a disposable interactive login container. It remembers the account but does not store passwords or renew unattended. Confirmed login writes the configured cookie source, reloaded without restart. Failed authentication does not replace the source.
 

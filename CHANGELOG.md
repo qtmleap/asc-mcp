@@ -11,6 +11,10 @@ under `## [Unreleased]` until a release is cut.
 
 ## [Unreleased]
 
+### Changed
+- Compose waits up to 30 seconds for macOS host session renewal by default; set
+  `ASC_REVIEW_RENEWAL_WAIT_SECS=0` to disable it, for example without the host agent.
+
 ### Fixed
 - Use the generic `ASC MCP` private directory with whole-root legacy fallback; require an explicit reviewer monitor app ID instead of selecting Interceptor. Docker login preserves the service state-root selection.
 - Reuse verified reviewer sessions and preserve account-bound login cookies for

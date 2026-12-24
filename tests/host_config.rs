@@ -61,3 +61,19 @@ fn native_host_paths_reject_container_symlink_escape() {
             .success()
     );
 }
+
+#[test]
+fn compose_enables_renewal_wait_by_default_and_keeps_it_overridable() {
+    let compose =
+        fs::read_to_string(format!("{}/compose.yaml", env!("CARGO_MANIFEST_DIR"))).unwrap();
+    let settings: Vec<_> = compose
+        .lines()
+        .map(str::trim)
+        .filter(|line| line.starts_with("ASC_REVIEW_RENEWAL_WAIT_SECS:"))
+        .collect();
+    // An unset or empty value selects 30; an explicit 0 still disables waiting.
+    assert_eq!(
+        settings,
+        ["ASC_REVIEW_RENEWAL_WAIT_SECS: ${ASC_REVIEW_RENEWAL_WAIT_SECS:-30}"]
+    );
+}
