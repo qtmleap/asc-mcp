@@ -351,6 +351,10 @@ async fn confirmed_write_is_single_and_reports_the_readback() {
 fn truncated_or_foreign_details_are_rejected() {
     let target = target();
     assert!(snapshot(&target, &detail(&[OLD])).is_ok());
+    let mut portal = detail(&[OLD]);
+    portal["data"]["relationships"]["bundleIdCapabilities"]["meta"]["paging"]["total"] = json!(0);
+    assert!(snapshot(&target, &portal).is_ok());
+    portal["data"]["relationships"]["bundleIdCapabilities"]["meta"]["paging"]["limit"] = json!(100);
     let mut truncated = detail(&[OLD]);
     truncated["data"]["relationships"]["bundleIdCapabilities"]["meta"]["paging"] =
         json!({"total":12,"limit":1});
@@ -365,7 +369,15 @@ fn truncated_or_foreign_details_are_rejected() {
     other_bundle["data"]["attributes"]["identifier"] = json!("com.example.other");
     let mut other_app = detail(&[OLD]);
     other_app["data"]["id"] = json!("ZZZZZZZZZZ");
-    for bad in [truncated, missing, mismatch, more, other_bundle, other_app] {
+    for bad in [
+        portal,
+        truncated,
+        missing,
+        mismatch,
+        more,
+        other_bundle,
+        other_app,
+    ] {
         assert!(snapshot(&target, &bad).is_err(), "{bad}");
     }
 }

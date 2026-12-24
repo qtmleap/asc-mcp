@@ -76,7 +76,10 @@ pub(super) fn snapshot(target: &Target, body: &Value) -> Result<Snapshot> {
     }
     let paging = &relation["meta"]["paging"];
     let count = links.len() as u64;
-    let complete = paging["total"].as_u64() == Some(count) && relation["links"]["next"].is_null();
+    // The Portal also returns total=0 with an unbounded limit for populated relationships.
+    let total = paging["total"].as_u64();
+    let unbounded = total == Some(0) && paging["limit"].as_u64() == Some(i32::MAX as u64);
+    let complete = (total == Some(count) || unbounded) && relation["links"]["next"].is_null();
     if !complete {
         bail!("developer_capabilities_incomplete");
     }
