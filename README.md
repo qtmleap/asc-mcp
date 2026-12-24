@@ -191,9 +191,10 @@ Run it in an interactive terminal; passwords and codes are typed only there.
 macOS stores the confirmed password in Keychain for renewal; Linux does not store
 passwords, and verification codes are not persisted. `--fresh` skips the
 saved-session preflight for first enrollment or recovery; later logins can omit
-it. Pass `standalone` explicitly. For optional
-renewal waiting, set `ASC_REVIEW_RENEWAL_WAIT_SECS` in `runtime.env` and recreate
-the service with `./script/docker/compose.sh standalone up -d --force-recreate asc-mcp`
+it. Pass `standalone` explicitly. Compose waits up to 30 seconds for the macOS
+renewal agent when a session expires. Without that agent (including on Linux),
+set `ASC_REVIEW_RENEWAL_WAIT_SECS=0` in `runtime.env` and recreate the service with
+`./script/docker/compose.sh standalone up -d --force-recreate asc-mcp`
 ([details](docs/docker-sidecar.md#log-in-or-renew-the-reviewer-session)).
 
 ## Optional: shared LocalGPT stack
