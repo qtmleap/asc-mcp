@@ -18,6 +18,14 @@ Experimental App Group registration and iOS App ID association are opt-in and
 can reuse the configured reviewer's existing Apple ID session; see
 [Developer Portal setup and safety limits](docs/developer-portal.md).
 
+A separately gated tool, `enable_increased_memory_limit`, enables the Increased
+Memory Limit capability on a single pinned App ID. It needs both
+`ASC_DEVELOPER_APP_GROUPS_ENABLED=true` and
+`ASC_INCREASED_MEMORY_LIMIT_TARGET=TEAM_ID/bundle.id/APP_ID`, reads only unless
+given the exact confirmation
+`ENABLE INCREASED_MEMORY_LIMIT FOR TEAM_ID/bundle.id/APP_ID`, and never retries.
+See [the capability guide](docs/developer-portal.md#increased-memory-limit-capability).
+
 Version 0.2.1 adds a separately confirmed, single-attempt repair for an unknown
 App Group association. The original uncertainty and ordinary write block remain
 after repair. After preparing a repair, use a repair-aware binary for rollback;

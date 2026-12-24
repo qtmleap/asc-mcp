@@ -50,7 +50,8 @@ The selected team is pinned in the dedicated session and checked against live
 membership before an operation. Switching team requires explicit fresh login.
 
 The tools remain disabled by default; `developer-login` itself does not enable
-them. With only Developer tools enabled, discovery exposes those seven tools and
+them. With only Developer tools enabled, discovery exposes those seven tools (plus
+[one more with a pinned target](#increased-memory-limit-capability)) and
 `validate` accepts that local configuration. `validate` does not test live login.
 The public API retains its API-key authentication; reviewer configuration stays
 unchanged. A second login is not intrinsically required by this feature. Live
@@ -223,6 +224,73 @@ cookie, rather than silently accepting a partially understood cookie update.
 Valid revocations are still persisted. An unexpected non-Secure auxiliary cookie
 can therefore make the experimental protocol unavailable; live compatibility
 must be checked before deployment, without loosening authentication isolation.
+
+## Increased Memory Limit capability
+
+`enable_increased_memory_limit` is an eighth, separately gated tool that enables
+`INCREASED_MEMORY_LIMIT` on one operator-pinned iOS App ID. It uses the same
+authentication, team verification and state lock as the App Group tools, and an
+undocumented Developer Portal endpoint. It is verified with offline fixtures
+only, not certified against live Apple services.
+
+### Pin one target
+
+The tool is listed only when both settings are present:
+
+```sh
+export ASC_DEVELOPER_APP_GROUPS_ENABLED=true
+export ASC_INCREASED_MEMORY_LIMIT_TARGET='TEAM_ID/bundle.id/APP_ID'
+```
+
+`TEAM_ID` and `APP_ID` are each ten uppercase letters or digits. `bundle.id` is an
+exact Bundle ID with at least two dot-separated segments of letters, digits or
+hyphens; wildcards are rejected. `APP_ID` is the Developer Portal identifier of
+that App ID (`get_bundle_id_app_groups` reports it as `app_id`). For example:
+`ABCDE12345/com.example.demo/A1B2C3D4E5`.
+
+The value names exactly one target. Lists, surrounding whitespace, an empty value
+or any other malformed value are configuration errors, not a disabled tool. To
+change the target, change the configuration and restart the server. In Docker,
+add the variable to `~/.config/asc-mcp/runtime.env` without quotes and recreate
+the service as described above.
+
+### Read first, then confirm
+
+Arguments are `team_id`, `bundle_id`, `app_id` and an optional `confirm`. The
+first three must equal the pinned target.
+
+Without `confirm` the tool only reads. It reports the current capabilities and
+`state: preflight_only` (or `already_enabled`), with `write_ready` and
+`confirm_required`. After the human operator approves that exact target, call
+again with the exact confirmation string:
+
+```text
+ENABLE INCREASED_MEMORY_LIMIT FOR TEAM_ID/bundle.id/APP_ID
+```
+
+The confirmed call repeats the checks, sends at most one PATCH and reads the App
+ID back. It sends no PATCH if the capability is already enabled, the capability
+list is incomplete or unrecognized, no CSRF pair was issued, or the preflight
+took too long.
+
+| `state` | Meaning |
+| --- | --- |
+| `already_enabled` | The capability was already present; nothing was sent. |
+| `preflight_only` | No `confirm` was given; nothing was sent. |
+| `verified` | Apple accepted the PATCH, the readback shows the capability and the other capability IDs are unchanged. |
+| `enabled_but_delivery_unconfirmed` | The capability is present, but the PATCH response did not confirm acceptance. |
+| `not_enabled` | The readback does not show the capability. |
+| `capabilities_changed_unexpectedly` | Other capability IDs differ from before. Stop and inspect the App ID in the Portal. |
+| `readback_failed` | A PATCH was attempted and its result could not be read back. |
+
+`patch_result` is `accepted`, `apple_rejected` or `delivery_unknown`.
+
+This tool keeps no operation receipt, so it does not block a later attempt the way
+App Group writes do. It never retries. After `delivery_unknown` or
+`readback_failed`, run a call without `confirm` and inspect the Portal before
+approving anything else. The update is not an atomic compare-and-swap, so avoid
+concurrent Portal or Xcode changes. It does not edit entitlements, regenerate
+provisioning profiles or sign the app; do those separately.
 
 ## Unknown delivery and operator recovery
 

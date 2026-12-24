@@ -430,7 +430,11 @@ impl DeveloperPortal {
         }
     }
 
-    async fn app_id(&self, transaction: &mut Transaction, bundle: &str) -> Result<String> {
+    pub(super) async fn app_id(
+        &self,
+        transaction: &mut Transaction,
+        bundle: &str,
+    ) -> Result<String> {
         let apps = self
             .pages(transaction, Endpoint::Apps, "appIds", 10000)
             .await?;
