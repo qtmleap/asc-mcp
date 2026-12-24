@@ -51,9 +51,11 @@ or change the result of an uncertain POST.
 
 Reviewer tools activate when the private session exists or
 `ASC_REVIEW_COOKIE_PATH`, `ASC_REVIEW_APP_ID`, or `ASC_REVIEWER_ONLY` is set.
-`ASC_REVIEW_APP_ID` explicitly selects the monitored app; there is no default.
-Without it, monitoring returns `ASC_REVIEW_APP_ID_required` before any request. Monitor files remain `state.json` and `messages.json`
-in the same private directory.
+`ASC_REVIEW_APP_ID` selects the default monitored app; it has no built-in value.
+`reviewer-check --app-id ID`, or `app_id` on the two monitor tools, selects another app.
+With neither, monitoring returns `ASC_REVIEW_APP_ID_required` before any request. The app
+in `ASC_REVIEW_APP_ID` uses `state.json` and `messages.json` in the private directory;
+every other app uses `state-<app_id>.json` and `messages-<app_id>.json`.
 
 The conversation and monitor tools are `list_reviewer_threads`, `get_reviewer_messages`,
 `get_legacy_reviewer_context`, `check_reviewer_updates`, and
@@ -71,7 +73,15 @@ actors. Developer and unknown actors do not generate reviewer notifications.
 A successful check does not update seen state: repeating a check repeats pending
 messages until the user reviews and acknowledges them. Use
 `reviewer-check --ack TOKEN` or the acknowledgement tool with the token from the
-exact analysed check. A newer check invalidates an older token. Acknowledgement
+exact analysed check. If the check used `--app-id`, pass the same ID with `--ack`:
+
+```sh
+asc-mcp reviewer-check --app-id 1000000001
+asc-mcp reviewer-check --app-id 1000000001 --ack TOKEN
+```
+
+A blocked check prints `{"status":"blocked","reason":...}` and exits with code 2.
+A newer check of the same app invalidates its older token. Acknowledgement
 only marks messages from that snapshot locally; it sends no request to Apple.
 Concurrent checks/acknowledgements use an OS advisory lock. The lock is released
 when the process exits, including after forced termination; its empty file may remain. Old Ruby fingerprints can differ once due to JSON canonicalization;
@@ -87,9 +97,10 @@ validated.
 
 ## Review status tools
 
-Five session-only, read-only tools sit beside the five above (fourteen reviewer tools with the four reply/recovery tools below;
-twenty-one session-backed tools in total with the seven App Privacy tools in
-[privacy-collection.md](privacy-collection.md)). They reuse the same HTTP client, redaction, same-origin/exact-path
+Five session-only, read-only tools sit beside the five above. A session-only server
+lists twenty-five tools: these ten, the four reply/recovery tools below, the four
+workflow tools in [features/reviews.md](features/reviews.md) and the seven App Privacy
+tools in [privacy-collection.md](privacy-collection.md). They reuse the same HTTP client, redaction, same-origin/exact-path
 pagination (max 20 pages, 8 MiB). They never write `state.json`/`messages.json`,
 take the monitor lock, log in, switch teams or send a POST. Live verification
 for the current provider is described below.
@@ -117,7 +128,9 @@ cap: all pages are followed, and failure to complete is explicit.
   `REJECTED`/`METADATA_REJECTED`. Only submissions linked to that version are used; the
   latest is the one with the greatest valid `submittedDate`. Missing links, bad dates or
   ties give `unknown_*` and `complete: false`, not "no issues". Messages include
-  `body_html`, rejection details and attachment references (no download). Older linked
+  `body_html`, rejection details and attachment references. This tool does not download
+  the files; `download_review_attachment` saves one of them (see
+  [Download an attachment](features/reviews.md#download-an-attachment)). Older linked
   submissions appear under a labelled `older_message_history`. A sender that is not
   positively `APPLE`/`DEVELOPER` is never treated as Apple.
 - **Connection**: `authentication` is `ok`, `missing`, `rejected`, `forbidden`,
@@ -166,9 +179,8 @@ private file modes, concurrency exclusion, and one-attempt uncertain POSTs.
 
 `reply_app_review_message` (`app_id`, `review_submission_id`, `thread_id`,
 `expected_apple_message_id`, `message`) and `get_app_review_reply_status` (`app_id`,
-`review_submission_id`, `thread_id`) are always listed, so a session-only server exposes
-twenty-one session-backed tools: fourteen reviewer tools plus seven App Privacy tools
-(the legacy `reply_reviewer_message` is extra and off by default).
+`review_submission_id`, `thread_id`) are always listed with a reviewer session. The legacy
+`reply_reviewer_message` is extra and off by default.
 
 Flow: take the per-thread private lock (`.reply-<thread>.lock`, non-blocking; a second
 caller gets `reviewer_reply_busy`) → read the durable record (`reply-<thread>.json`, mode
@@ -201,7 +213,7 @@ Pagination keeps the original `filter[...]` scope: a `links.next` that changes, 
 or adds a filter is refused (`reviewer_unsafe_pagination_url`), and a missing filter is
 re-added with its original value, so a page cannot widen thread membership.
 
-Records in any state other than `delivered` or explicitly `reset` block every later send on the thread, even a
+Records in any state other than `delivered`, explicitly `reset` or operator-`archived` block every later send on the thread, even a
 different body, until inspected by a person; nothing deletes or patches drafts or
 records automatically. Record reads and atomic writes share the same 8 MiB
 serialized-size limit. Messages are limited to 4000 UTF-16 units (matching the observed
@@ -217,7 +229,8 @@ a GET-only status check established delivery without retrying the POST.
 Limitations: the request shapes come from the web frontend bundle
 <https://appstoreconnect.apple.com/access/m-appstore/static/js/main.a52d4a9ea996a295dcaa.js>
 (a versioned asset that Apple may replace) and may change. If Apple normalises message HTML the read-back can stay `delivery_unknown` even
-though the message was sent; check App Store Connect before anything else. No attachments.
+though the message was sent; check App Store Connect before anything else. Replies cannot
+include attachments; files that Apple attached can be downloaded.
 
 
 ### Recovery without an automatic resend
@@ -239,8 +252,9 @@ draft creations cannot be reset this way.
 For unknown outcomes, first read messages and the status; never start another send or
 remove the local record just because a request timed out. If a matching developer message
 is read back, status records confirmed delivery. For a draft left unsent, inspect it in
-App Store Connect and decide whether to keep or discard it. Any manual recovery of a
-local record requires stopping only the asc-mcp service (not the entire LocalGPT stack),
+App Store Connect and decide whether to keep or discard it. Then use the operator command
+below instead of editing the record. If the record file itself is damaged, manual recovery
+requires stopping only the asc-mcp service (not the entire LocalGPT stack),
 confirming no reply is running, and preserving a backup of `reply-<thread>.json` under
 the configured private state root. The default root is `Library/Application Support/ASC MCP`
 under the service HOME; an existing legacy root or `ASC_REVIEW_STATE_ROOT` may override it.
@@ -253,6 +267,34 @@ Server timestamps are used to choose the newest Apple message, but delivery does
 compare Apple's clock with the host's clock. A returned ID alone does not verify that the
 body is the one requested; a mismatch remains unconfirmed and is not resent.
 
+### Reconcile an unfinished reply (operator command)
+
+`reviewer-reconcile` closes a reply record that stays blocked. It is a CLI command, not an
+MCP tool. It reads Apple with GET requests only, never sends a message, and changes only
+local files. Run it with the same private state root and session as the server.
+
+```sh
+# 1. Preview: shows the evidence, the proposed action and a confirm_token
+asc-mcp reviewer-reconcile --app-id 1000000001 --submission-id SUBMISSION --thread-id THREAD
+# 2. Apply, after a person has checked the preview
+asc-mcp reviewer-reconcile --app-id 1000000001 --submission-id SUBMISSION --thread-id THREAD \
+  --confirm CONFIRM_TOKEN
+```
+
+| `action` | When | Result |
+| --- | --- | --- |
+| `mark_delivered` | A new developer message has the same body | Record becomes `delivered` |
+| `archive_unresolved` | No such message, no remote draft, and the attempt is at least 24 hours old | Record becomes `archived`; the thread is unblocked, but delivery stays unknown |
+| `null` | See `blockers` | Nothing can be applied yet; no token is returned |
+
+Read `warnings` before confirming `archive_unresolved`: Apple may already have received the
+message, so a new reply could be a duplicate. After archiving, `get_app_review_reply_status`
+returns `archived_unresolved`.
+
+Applying reads everything again. If the evidence changed it fails with
+`reviewer_reconcile_stale`; run a new preview. The previous record is first saved to
+`reply-<thread>.audit-<time>.json` in the private state root. `no_record` and
+`nothing_to_reconcile` mean there was nothing to change. Errors exit with code 1.
 
 ### Explicitly resume a verified unsent draft
 

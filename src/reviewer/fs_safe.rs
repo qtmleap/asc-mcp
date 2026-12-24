@@ -263,6 +263,28 @@ pub(super) fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
+/// Create one new file in an existing directory. Never follows links, replaces an entry or
+/// changes the directory's permissions; a failed write removes only the file it created.
+pub(super) fn create_new(directory: &Path, name: &str, bytes: &[u8]) -> Result<()> {
+    let directory = Directory::open(&components(directory)?, false)?;
+    let name = c_name(std::ffi::OsStr::new(name))?;
+    let flags = libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC;
+    let mut file =
+        open_at(&directory.0, &name, flags, 0o600).map_err(|error| match error.kind() {
+            io::ErrorKind::AlreadyExists => anyhow::anyhow!("reviewer_download_exists"),
+            _ => anyhow::anyhow!("reviewer_download_unwritable"),
+        })?;
+    if file
+        .write_all(bytes)
+        .and_then(|()| file.sync_all())
+        .is_err()
+    {
+        directory.remove(&name);
+        bail!("reviewer_download_unwritable");
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

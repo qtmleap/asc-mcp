@@ -1,5 +1,6 @@
-//! Transport-level authorization for notary tools that touch the local
-//! filesystem (`submit_notarization`, `staple_notarization`).
+//! Transport-level authorization for every tool that touches a caller-supplied
+//! local path: notary submission and stapling, and the uploads in
+//! `crate::uploads::files`.
 use anyhow::{Result, bail};
 use std::{
     ffi::OsStr,

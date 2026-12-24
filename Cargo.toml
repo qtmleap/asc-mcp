@@ -28,6 +28,7 @@ tokio = { version = "1", features = ["full"] }
 tokio-util = { version = "0.7", features = ["io"] }
 url = "2"
 uuid = { version = "1", features = ["v4"] }
+x509-cert = { version = "0.2.5", default-features = false }
 num-bigint = { version = "0.4", features = ["rand"] }
 rand = "0.8"
 pbkdf2 = "0.12"

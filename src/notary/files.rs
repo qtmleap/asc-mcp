@@ -17,7 +17,7 @@ use std::{
 };
 
 pub const MAX_NOTARY_FILE_SIZE: u64 = 4 * 1024 * 1024 * 1024;
-pub const SYMLINK_MESSAGE: &str = "symlinks are not permitted for notary artifacts";
+pub const SYMLINK_MESSAGE: &str = "symlinks are not permitted for file_path";
 const OUTSIDE_MESSAGE: &str = "file_path must reside inside an ASC_NOTARY_ALLOWED_DIRS directory";
 const CHUNK: usize = 64 * 1024;
 

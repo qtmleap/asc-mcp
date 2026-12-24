@@ -21,8 +21,22 @@ use std::{
 };
 use url::Url;
 
+mod attachments;
+#[cfg(test)]
+mod attachments_tests;
+mod context;
+mod drift;
+#[cfg(test)]
+mod drift_tests;
 #[cfg(unix)]
 mod fs_safe;
+mod guidance;
+mod monitor;
+#[cfg(test)]
+mod monitor_tests;
+mod plan;
+#[cfg(test)]
+mod plan_tests;
 mod privacy;
 #[cfg(test)]
 mod privacy_collection_tests;
@@ -40,7 +54,9 @@ mod reply_tests;
 mod session;
 mod shared;
 mod status;
+pub(crate) mod workflow;
 
+pub use context::submission_context;
 pub(crate) use shared::{SharedCookie, SharedSessionHandle, SharedSnapshot};
 
 const MAX_BODY: usize = 8 * 1024 * 1024;
@@ -641,18 +657,6 @@ impl Reviewer {
                 vec!["app_id", "platform"],
                 true,
             ),
-            (
-                "check_reviewer_updates",
-                "Check for new APPLE actor messages and save a private snapshot. Does not acknowledge messages or log in.",
-                vec![],
-                false,
-            ),
-            (
-                "acknowledge_reviewer_updates",
-                "Acknowledge the exact snapshot token locally after reviewing its messages. Does not send anything to Apple.",
-                vec!["snapshot_token"],
-                false,
-            ),
         ];
         ops.push((
             "reply_app_review_message",
@@ -681,7 +685,8 @@ impl Reviewer {
         if self.legacy_reply {
             ops.push(("reply_reviewer_message", "EXPERIMENTAL unverified legacy reply. Sends once, never retries; read back accepted_unverified before claiming delivery.", vec!["app_id", "platform", "thread_id", "sender", "message"], false));
         }
-        let mut tools: Vec<Value> = ops.into_iter().map(|(name,description,required,readonly)| { let props: BTreeMap<_,_> = required.iter().map(|k| (*k,json!({"type":"string"}))).collect(); json!({"name":name,"description":description,"inputSchema":{"type":"object","properties":props,"required":required,"additionalProperties":false},"annotations":{"readOnlyHint":readonly,"openWorldHint":name != "acknowledge_reviewer_updates"}}) }).collect();
+        let mut tools: Vec<Value> = ops.into_iter().map(|(name,description,required,readonly)| { let props: BTreeMap<_,_> = required.iter().map(|k| (*k,json!({"type":"string"}))).collect(); json!({"name":name,"description":description,"inputSchema":{"type":"object","properties":props,"required":required,"additionalProperties":false},"annotations":{"readOnlyHint":readonly,"openWorldHint":true}}) }).collect();
+        tools.extend(workflow::tools());
         tools.extend(status::tools());
         tools.extend(privacy::tools());
         tools
@@ -1211,6 +1216,10 @@ impl Reviewer {
         ) {
             return self.privacy_call(name, args).await;
         }
+        // These accept optional arguments and validate their own shape strictly.
+        if workflow::MONITOR.contains(&name) {
+            return self.monitor_call(name, args).await;
+        }
         let required = tool["inputSchema"]["required"].as_array().unwrap();
         if object.len() != required.len() {
             bail!("invalid arguments");
@@ -1221,8 +1230,6 @@ impl Reviewer {
         match name {
             n if status::NAMES.contains(&n) => self.status_call(n, args, api_configured).await,
             n if privacy::NAMES.contains(&n) => self.privacy_call(n, args).await,
-            "check_reviewer_updates" => self.check_updates().await,
-            "acknowledge_reviewer_updates" => self.acknowledge(arg(args, "snapshot_token")?),
             "list_reviewer_threads" => {
                 let id = arg(args, "review_submission_id")?;
                 if !identifier(id) {
@@ -1343,12 +1350,11 @@ impl Reviewer {
             json!({"status":"accepted_unverified","message":"Apple returned SUCCESS; read reviewer messages to confirm delivery. Do not automatically resend."}),
         )
     }
-    fn state(&self) -> Result<Value> {
-        let path = self.root.join("state.json");
+    fn state(&self, path: &Path) -> Result<Value> {
         if !path.exists() {
             return Ok(json!({"seen":{}}));
         }
-        let state: Value = serde_json::from_slice(&private_read(&path, MAX_BODY)?)
+        let state: Value = serde_json::from_slice(&private_read(path, MAX_BODY)?)
             .map_err(|_| anyhow::anyhow!("reviewer_state_invalid"))?;
         if !state["seen"].is_object() {
             bail!("reviewer_state_invalid");
@@ -1356,19 +1362,21 @@ impl Reviewer {
         Ok(state)
     }
     pub async fn check_updates(&self) -> Result<Value> {
-        tokio::time::timeout(Duration::from_secs(55), self.check_inner())
+        self.check_updates_for(&self.app_id).await
+    }
+    /// Check one app. Each app has its own acknowledgement state and snapshot.
+    pub async fn check_updates_for(&self, app_id: &str) -> Result<Value> {
+        tokio::time::timeout(Duration::from_secs(55), self.check_inner(app_id))
             .await
             .map_err(|_| anyhow::anyhow!("reviewer_check_timeout"))?
     }
-    async fn check_inner(&self) -> Result<Value> {
-        if self.app_id.is_empty() {
-            bail!("ASC_REVIEW_APP_ID_required");
-        }
+    async fn check_inner(&self, app_id: &str) -> Result<Value> {
+        let files = self.monitor_files(app_id)?;
         let _lock = MonitorLock::acquire(&self.root)?;
-        let state = self.state()?;
+        let state = self.state(&files.state)?;
         let submissions = self
             .pages(
-                &format!("/iris/v1/apps/{}/reviewSubmissions", self.app_id),
+                &format!("/iris/v1/apps/{app_id}/reviewSubmissions"),
                 &[("limit", "200")],
             )
             .await?;
@@ -1449,36 +1457,38 @@ impl Reviewer {
                 Some(pending)
             })
             .collect();
-        let path = self.root.join("messages.json");
+        let path = files.messages;
         let bytes = atomic_json(
             &path,
-            &json!({"app_id":self.app_id,"messages":messages,"checked_at":Utc::now().to_rfc3339()}),
+            &json!({"app_id":app_id,"messages":messages,"checked_at":Utc::now().to_rfc3339()}),
         )?;
         Ok(
-            json!({"status":if changes.is_empty() {"unchanged"} else {"new_messages"},"app_id":self.app_id,"snapshot_path":path,"snapshot_token":digest(&bytes),"new_messages":changes}),
+            json!({"status":if changes.is_empty() {"unchanged"} else {"new_messages"},"app_id":app_id,"snapshot_path":path,"snapshot_token":digest(&bytes),"new_messages":changes}),
         )
     }
     pub fn acknowledge(&self, token: &str) -> Result<Value> {
-        if self.app_id.is_empty() {
-            bail!("ASC_REVIEW_APP_ID_required");
-        }
+        self.acknowledge_for(&self.app_id, token)
+    }
+    /// Acknowledge the exact snapshot of one app; other apps' state is never touched.
+    pub fn acknowledge_for(&self, app_id: &str, token: &str) -> Result<Value> {
+        let files = self.monitor_files(app_id)?;
         if token.len() != 64 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
             bail!("valid snapshot_token required");
         }
         let _lock = MonitorLock::acquire(&self.root)?;
-        if !self.root.join("messages.json").exists() {
+        if !files.messages.exists() {
             bail!("no_snapshot_to_acknowledge");
         }
-        let bytes = private_read(&self.root.join("messages.json"), MAX_BODY)?;
+        let bytes = private_read(&files.messages, MAX_BODY)?;
         if digest(&bytes) != token {
             bail!("snapshot_changed_or_missing_token");
         }
         let snapshot: Value = serde_json::from_slice(&bytes)
             .map_err(|_| anyhow::anyhow!("reviewer_snapshot_invalid"))?;
-        if snapshot["app_id"] != self.app_id {
+        if snapshot["app_id"] != app_id {
             bail!("reviewer_snapshot_app_mismatch");
         }
-        let mut state = self.state()?;
+        let mut state = self.state(&files.state)?;
         for m in snapshot["messages"]
             .as_array()
             .context("reviewer_snapshot_invalid")?
@@ -1489,10 +1499,10 @@ impl Reviewer {
             }
         }
         // Reject a check that replaced the snapshot during acknowledgement.
-        if digest(&private_read(&self.root.join("messages.json"), MAX_BODY)?) != token {
+        if digest(&private_read(&files.messages, MAX_BODY)?) != token {
             bail!("snapshot_changed_or_missing_token");
         }
-        atomic_json(&self.root.join("state.json"), &state)?;
+        atomic_json(&files.state, &state)?;
         Ok(json!({"status":"acknowledged"}))
     }
 }

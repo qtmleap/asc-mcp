@@ -3,6 +3,20 @@
 set -eu
 repo_dir=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 export ASC_MCP_SOURCE_DIR=$repo_dir
+# Commit of the checkout being built, matching build.rs; the build context has no .git.
+# Runs in a command substitution, so the unset does not reach Docker Compose.
+source_commit() {
+  [ -e "$repo_dir/.git" ] || return 1
+  unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE
+  head=$(git --no-optional-locks -C "$repo_dir" rev-parse --verify HEAD) || return 1
+  changes=$(git --no-optional-locks -C "$repo_dir" status --porcelain --untracked-files=all -- build.rs Cargo.toml Cargo.lock src data) || return 1
+  printf '%s%s\n' "$head" "${changes:+-dirty}"
+}
+# An explicit value wins; build.rs validates it.
+case ${ASC_MCP_GIT_COMMIT:-} in
+  ''|unknown) ASC_MCP_GIT_COMMIT=$(source_commit 2>/dev/null) || ASC_MCP_GIT_COMMIT=unknown ;;
+esac
+export ASC_MCP_GIT_COMMIT
 config_dir=${ASC_MCP_CONFIG_DIR:-"$HOME/.config/asc-mcp"}
 mode=${1:-standalone}
 if [ "$#" -gt 0 ]; then shift; fi

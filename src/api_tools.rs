@@ -5,6 +5,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::sync::OnceLock;
 
+mod repair;
+#[cfg(test)]
+pub(crate) use repair::recipes as runtime_recipes;
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ApiRequest {
     pub method: String,
@@ -237,8 +241,12 @@ fn eval(node: &Value, args: &Value, item: Option<&Value>, index: usize) -> Resul
     })
 }
 /// Build an HTTP request without credentials, network access, or side effects.
+/// This is the untouched Go baseline; [`prepare_request`] is the runtime path.
 pub fn build_request(name: &str, args: &Value) -> Result<ApiRequest> {
-    let recipe = recipes()
+    build_from(recipes(), name, args)
+}
+fn build_from(recipes: &Value, name: &str, args: &Value) -> Result<ApiRequest> {
+    let recipe = recipes
         .get(name)
         .with_context(|| format!("unknown tool: {name}"))?;
     if recipe["supports_cursor"] == true
@@ -426,10 +434,10 @@ fn canonical_arguments(name: &str, args: &Value) -> Result<Value> {
 /// Construct the runtime request, including explicitly tested repairs of legacy
 /// schema mistakes. `build_request` remains the Go differential baseline.
 pub fn prepare_request(name: &str, args: &Value) -> Result<ApiRequest> {
-    crate::catalog::validate(name, args)?;
+    let args = &crate::catalog::validate_request(name, args)?;
     let canonical = canonical_arguments(name, args)?;
     validate_supported_arguments(name, &canonical)?;
-    let mut request = build_request(name, &canonical)?;
+    let mut request = build_from(repair::recipes(), name, &canonical)?;
     if name == "set_app_content_rights"
         && (canonical["app_id"]
             .as_str()
@@ -460,7 +468,13 @@ pub fn prepare_request(name: &str, args: &Value) -> Result<ApiRequest> {
         if let Some(v) = canonical.get("horror_or_fear_themes") {
             attributes["horrorOrFearThemes"] = v.clone();
         }
-        for (arg, apple, _) in crate::catalog::AGE_RATING_EXTRA {
+        let extra = crate::catalog::AGE_RATING_EXTRA
+            .iter()
+            .map(|(arg, apple, _)| (arg, apple));
+        let newer = crate::catalog::AGE_RATING_NEWER
+            .iter()
+            .map(|(arg, apple)| (arg, apple));
+        for (arg, apple) in extra.chain(newer) {
             if let Some(v) = canonical.get(*arg) {
                 attributes[*apple] = v.clone();
             }
@@ -618,7 +632,7 @@ pub fn validate_supported_arguments(name: &str, args: &Value) -> Result<()> {
             resource_segment(id.as_str().unwrap())?;
         }
     }
-    let recipe = recipes()
+    let recipe = repair::recipes()
         .get(name)
         .with_context(|| format!("unknown tool: {name}"))?;
     if let Some(tool) = crate::catalog::find(name)
@@ -734,6 +748,15 @@ pub fn validate_supported_arguments(name: &str, args: &Value) -> Result<()> {
             bail!("exactly one of game_center_detail_id or game_center_group_id is required")
         }
     }
+    if name == "create_promoted_purchase"
+        && ["in_app_purchase_id", "subscription_id"]
+            .iter()
+            .filter(|k| args.get(**k).is_some_and(nonempty))
+            .count()
+            != 1
+    {
+        bail!("exactly one of in_app_purchase_id or subscription_id is required")
+    }
     if name == "add_review_submission_item" {
         let keys = [
             "app_store_version_id",
@@ -807,7 +830,7 @@ pub async fn call(client: &ApiClient, name: &str, args: &Value) -> Result<Value>
         bail!("{name} requires the asset/report transfer dispatcher")
     }
     let request = prepare_request(name, args)?;
-    let path = if recipes()[name]["supports_cursor"] == true {
+    let path = if repair::recipes()[name]["supports_cursor"] == true {
         args["cursor"]
             .as_str()
             .filter(|s| !s.is_empty())

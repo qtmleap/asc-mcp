@@ -4,13 +4,18 @@ pub mod api_tools;
 pub mod catalog;
 pub mod client;
 pub mod developer;
+pub mod discovery;
+pub mod expansion;
+pub mod fastlane;
 pub mod http;
 pub mod notary;
+pub mod output;
 pub mod protocol;
 pub mod provisioning;
 pub mod release;
 pub mod renewal;
 pub mod reviewer;
+pub mod safety;
 pub mod uploads;
 
 pub mod apple_login;

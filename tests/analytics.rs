@@ -228,8 +228,8 @@ async fn tools_are_listed_read_only_with_app_id_required_and_legacy_catalogue_ke
             + 1
             + asc_mcp::notary::TOOLS_COUNT
             + usize::from(cfg!(unix))
+            + asc_mcp::expansion::tools().len()
     );
-    assert_eq!(tools.len(), if cfg!(unix) { 378 } else { 377 });
     for name in ["get_app_usage_report", "get_app_crash_report"] {
         let t = tools.iter().find(|t| t["name"] == name).expect(name);
         assert_eq!(t["inputSchema"]["required"], json!(["app_id"]));

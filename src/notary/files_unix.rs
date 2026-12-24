@@ -31,13 +31,33 @@ pub fn open_root(flags: libc::c_int) -> io::Result<File> {
 }
 
 pub fn open_at(dir: &File, name: &OsStr, flags: libc::c_int) -> io::Result<File> {
+    let name = leaf(name)?;
+    // SAFETY: valid directory fd and NUL-terminated relative name.
+    retry(|| unsafe { libc::openat(dir.as_raw_fd(), name.as_ptr(), flags, 0 as libc::c_uint) })
+}
+
+/// Creates a new owner-only file; any existing entry, symlinks included, fails.
+pub fn create_at(dir: &File, name: &OsStr) -> io::Result<File> {
+    let name = leaf(name)?;
+    let flags = libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC;
+    // SAFETY: valid directory fd and NUL-terminated relative name.
+    retry(|| unsafe { libc::openat(dir.as_raw_fd(), name.as_ptr(), flags, 0o600 as libc::c_uint) })
+}
+
+/// Best-effort removal of a file this process just created.
+pub fn unlink_at(dir: &File, name: &OsStr) {
+    if let Ok(name) = leaf(name) {
+        // SAFETY: valid directory fd and NUL-terminated relative name.
+        unsafe { libc::unlinkat(dir.as_raw_fd(), name.as_ptr(), 0) };
+    }
+}
+
+fn leaf(name: &OsStr) -> io::Result<CString> {
     let bytes = name.as_bytes();
     if bytes.is_empty() || bytes.contains(&b'/') || bytes == b"." || bytes == b".." {
         return Err(io::Error::from(io::ErrorKind::InvalidInput));
     }
-    let name = CString::new(bytes).map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
-    // SAFETY: valid directory fd and NUL-terminated relative name.
-    retry(|| unsafe { libc::openat(dir.as_raw_fd(), name.as_ptr(), flags, 0 as libc::c_uint) })
+    CString::new(bytes).map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))
 }
 
 pub fn map_open_error(err: &io::Error, directory: bool) -> anyhow::Error {

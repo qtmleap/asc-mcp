@@ -12,6 +12,8 @@
 //! returned; only fixed codes and identifiers that are not credentials leave this module.
 use super::*;
 
+mod reconcile;
+
 const RECORD_MAX: usize = super::MAX_BODY;
 const BODY_UNITS: usize = 4000;
 const ID_MAX: usize = 128;
@@ -29,7 +31,8 @@ pub(super) struct Record {
     prior_message_ids: Vec<String>,
     draft_id: Option<String>,
     response_message_id: Option<String>,
-    /// intent, draft_created, send_attempted, accepted, delivered
+    /// intent, draft_created, send_attempted, accepted, delivered, reset, or archived
+    /// (an operator reconciled an unresolved attempt; its delivery stays unknown)
     state: String,
     #[serde(default)]
     http_status: Option<u16>,
@@ -493,7 +496,10 @@ impl Reviewer {
 
         let _lock = ThreadLock::acquire(&self.root, tid)?;
         if let Some(previous) = self.load_record(tid)? {
-            if previous.state != "delivered" && previous.state != "reset" {
+            if !matches!(
+                previous.state.as_str(),
+                "delivered" | "reset" | reconcile::ARCHIVED
+            ) {
                 bail!(
                     "reviewer_reply_outbox_blocked: an earlier reply attempt is unfinished (phase {}); inspect the thread with get_app_review_reply_status and App Store Connect before sending",
                     previous.state
@@ -762,6 +768,12 @@ impl Reviewer {
         }
         if record.state == "reset" {
             return Ok(json!({"status":"not_attempted","thread_id":tid}));
+        }
+        if record.state == reconcile::ARCHIVED {
+            return Ok(
+                json!({"status":"archived_unresolved","thread_id":tid,"blocked":false,
+                "delivery":"unknown","next":"an operator archived this attempt; read the thread before any new reply"}),
+            );
         }
         if record.state == "delivered" {
             return Ok(

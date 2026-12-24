@@ -1,6 +1,8 @@
-//! Strict UTF-8 TSV record reader for Apple analytics segments. Handles an
-//! optional BOM, LF/CRLF line ends and quoted cells holding tabs, newlines and
-//! doubled quotes. Error text never contains cell contents.
+//! Strict UTF-8 TSV record reader for Apple reports. Handles an optional BOM
+//! and LF/CRLF line ends. Analytics segments may quote cells that hold tabs,
+//! newlines and doubled quotes; sales and finance reports are read with
+//! [`Reader::plain`], where a quote is ordinary text. Error text never contains
+//! cell contents.
 use anyhow::{Result, bail};
 
 pub(super) const MAX_COLUMNS: usize = 64;
@@ -9,12 +11,21 @@ pub(super) const MAX_CELL_BYTES: usize = 8192;
 pub struct Reader<'a> {
     text: &'a str,
     pos: usize,
+    quoting: bool,
 }
 impl<'a> Reader<'a> {
     pub fn new(text: &'a str) -> Self {
         Self {
             text: text.strip_prefix('\u{feff}').unwrap_or(text),
             pos: 0,
+            quoting: true,
+        }
+    }
+    /// Split on tabs and line ends only.
+    pub fn plain(text: &'a str) -> Self {
+        Self {
+            quoting: false,
+            ..Self::new(text)
         }
     }
     /// Next record, or `None` once the input is exhausted. A final line
@@ -31,7 +42,7 @@ impl<'a> Reader<'a> {
                 bail!("segment record exceeds the column limit")
             }
             let mut field = String::new();
-            if bytes.get(self.pos) == Some(&b'"') {
+            if self.quoting && bytes.get(self.pos) == Some(&b'"') {
                 self.pos += 1;
                 loop {
                     let Some(i) = text[self.pos..].find('"') else {
@@ -109,6 +120,11 @@ mod tests {
         let rows = all("a\tb\n\"x\ty\"\t\"say \"\"hi\"\"\nthere\"\r\n\"\"\t\n").unwrap();
         assert_eq!(rows[1], ["x\ty", "say \"hi\"\nthere"]);
         assert_eq!(rows[2], ["", ""]);
+    }
+    #[test]
+    fn plain_mode_keeps_quotes_literal() {
+        let mut reader = Reader::plain("\"Foo\" Bar\t1\n");
+        assert_eq!(reader.next_record().unwrap().unwrap(), ["\"Foo\" Bar", "1"]);
     }
     #[test]
     fn rejects_malformed_quoting() {

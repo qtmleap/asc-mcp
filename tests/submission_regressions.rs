@@ -178,6 +178,39 @@ fn new_tool_arguments_reject_missing_blank_invalid_types_and_paths() {
     );
 }
 
+/// Submitting needs a preview first. Mocks its reads, takes the token and
+/// returns the arguments of the confirmed write.
+async fn confirmed_submission(
+    host: &MockServer,
+    server: &Server,
+    version_id: &str,
+) -> serde_json::Value {
+    for (path, body) in [
+        (
+            "/v1/apps/app1".to_owned(),
+            json!({"data":{"type":"apps","id":"app1","attributes":{"name":"Synthetic"}}}),
+        ),
+        (
+            format!("/v1/appStoreVersions/{version_id}"),
+            json!({"data":{"type":"appStoreVersions","id":version_id,"attributes":{"platform":"IOS"},
+                "relationships":{"app":{"data":{"type":"apps","id":"app1"}}}}}),
+        ),
+        ("/v1/reviewSubmissions".to_owned(), json!({"data":[]})),
+    ] {
+        host.mock_async(|when, then| {
+            when.method(GET).path(path);
+            then.json_body(body);
+        })
+        .await;
+    }
+    let mut args = json!({"app_id":"app1","version_id":version_id});
+    let preview = server.call("submit_app_for_review", &args).await.unwrap();
+    assert_eq!(preview["write_performed"], false);
+    args["dry_run"] = json!(false);
+    args["confirmation_token"] = preview["confirmation_token"].clone();
+    args
+}
+
 #[tokio::test]
 async fn every_submission_stage_returns_safe_recovery_state_without_write_retries() {
     for failed in 0..3 {
@@ -221,7 +254,8 @@ async fn every_submission_stage_returns_safe_recovery_state_without_write_retrie
             reviewer: None,
             developer: None,
         };
-        let reply = server.dispatch(&json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"submit_app_for_review","arguments":{"app_id":"app1","version_id":"v1"},"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}),&Session::default()).await.unwrap();
+        let args = confirmed_submission(&host, &server, "v1").await;
+        let reply = server.dispatch(&json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"submit_app_for_review","arguments":args,"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}),&Session::default()).await.unwrap();
         let result = &reply["result"];
         assert_eq!(result["isError"], true);
         assert_eq!(result["resultType"], "complete");
@@ -380,7 +414,8 @@ async fn protocol_retains_created_draft_and_apple_cause_at_attachment_failure() 
     };
     let session = Session::default();
     server.dispatch(&json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"regression","version":"1"}}}), &session).await.unwrap();
-    let reply = server.dispatch(&json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"submit_app_for_review","arguments":{"app_id":"app1","version_id":"version1"}}}), &session).await.unwrap();
+    let args = confirmed_submission(&host, &server, "version1").await;
+    let reply = server.dispatch(&json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"submit_app_for_review","arguments":args}}), &session).await.unwrap();
     assert_eq!(reply["result"]["isError"], true);
     let text = reply["result"]["content"][0]["text"].as_str().unwrap();
     for expected in [

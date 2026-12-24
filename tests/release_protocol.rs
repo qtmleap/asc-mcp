@@ -36,6 +36,7 @@ fn release_tool_is_listed_only_with_api() {
             + 1
             + asc_mcp::notary::TOOLS_COUNT
             + usize::from(cfg!(unix))
+            + asc_mcp::expansion::tools().len()
     );
     for tool_name in [
         "create_bundle_id",

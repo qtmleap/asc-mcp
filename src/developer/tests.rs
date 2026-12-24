@@ -5,6 +5,7 @@ use std::fs;
 
 #[path = "association_repair_tests.rs"]
 mod codex_repair_tests;
+mod signing_flow;
 
 fn seed() -> PortalCookie {
     PortalCookie {

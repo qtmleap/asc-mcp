@@ -1,0 +1,158 @@
+{
+  "get_beta_build_usage_metrics": {
+    "reason": "Apple accepts limit only with grouping or filters, which this tool does not expose, so every positive value was rejected.",
+    "drop": {"limit": "Apple accepts it only with grouping or filters that this tool does not expose"}
+  },
+  "list_perf_power_metrics": {
+    "reason": "The response is one metrics document. Apple's operation accepts three filters and nothing else.",
+    "drop": {
+      "limit": "Apple returns one unpaged document; use filter",
+      "cursor": "Apple returns one unpaged document; use filter"
+    }
+  },
+  "list_app_store_versions": {
+    "reason": "Five arguments were always rejected. Four are now implemented; Apple has no sort parameter for this operation.",
+    "drop": {"sort": "Apple's operation has no sort parameter"}
+  },
+  "list_in_app_purchase_price_schedule_prices": {
+    "reason": "price_type selects the Apple path and is not an Apple field. Any unrecognized value silently listed manual prices.",
+    "properties": {"price_type": {"enum": ["MANUAL", "AUTOMATIC"]}}
+  },
+  "get_background_asset_version_release": {
+    "reason": "release_type selects the Apple path and is not an Apple field.",
+    "properties": {"release_type": {"enum": ["INTERNAL_BETA", "EXTERNAL_BETA", "APP_STORE"], "description": "The release channel. Internal beta states are ready for testing or superseded; external beta and App Store releases add review states."}}
+  },
+  "update_app_store_version": {
+    "reason": "The build is a separate relationship tool.",
+    "hints": {"build_id": "use set_app_store_version_build to attach a build"}
+  },
+  "create_app_store_version": {
+    "reason": "The build is a separate relationship tool.",
+    "hints": {"build_id": "create the version, then use set_app_store_version_build to attach a build"}
+  },
+  "create_encryption_declaration": {
+    "reason": "Matches AppEncryptionDeclarationCreateRequest: four required attributes, and no usesEncryption, exempt or codeValue.",
+    "drop": {
+      "uses_encryption": "Apple's create request has no such field; a build's own answer is usesNonExemptEncryption",
+      "exempt": "Apple's create request has no such field; Apple decides it after review",
+      "code_value": "Apple's create request has no such field; Apple assigns it after review"
+    },
+    "require": ["app_description", "available_on_french_store", "contains_proprietary_cryptography", "contains_third_party_cryptography"]
+  },
+  "update_age_rating_declaration": {
+    "reason": "seventeenPlus is not in AgeRatingDeclarationUpdateRequest.",
+    "drop": {"seventeen_plus": "Apple removed it; use age_rating_override_v2"}
+  },
+  "update_sandbox_tester": {
+    "reason": "Names the Apple attribute that is sent.",
+    "properties": {"interruptable": {"description": "Whether purchases are interrupted for testing (Apple interruptPurchases)"}}
+  },
+  "create_alternative_distribution_key": {
+    "reason": "publicKey is required by AlternativeDistributionKeyCreateRequest.",
+    "properties": {"public_key": {"type": "string", "description": "PEM public key. Apple requires it; never supply a private key."}},
+    "require": ["public_key"]
+  },
+  "create_end_user_license_agreement": {
+    "reason": "The territories relationship is required and must not be null.",
+    "properties": {"territory_ids": {"minItems": 1}},
+    "require": ["territory_ids"]
+  },
+  "create_app_availability": {
+    "reason": "The territoryAvailabilities relationship is required and must not be null.",
+    "properties": {"territory_ids": {"minItems": 1, "description": "Territory IDs where the app should be available (at least one)"}},
+    "require": ["territory_ids"]
+  },
+  "create_promoted_purchase": {
+    "reason": "Apple accepts an in-app purchase or a subscription.",
+    "description": "Create a promoted purchase for an in-app purchase or a subscription. Provide exactly one of in_app_purchase_id or subscription_id.",
+    "properties": {
+      "in_app_purchase_id": {"description": "The in-app purchase ID to promote. Provide this or subscription_id."},
+      "subscription_id": {"type": "string", "description": "The auto-renewable subscription ID to promote. Provide this or in_app_purchase_id."},
+      "visibility_type": {"enum": ["SHOW_FOR_ALL_USERS", "APP_STORE_CONNECT_ONLY"]}
+    },
+    "unrequire": ["in_app_purchase_id"]
+  },
+  "update_promoted_purchase": {
+    "reason": "visibility_type is this server's alias of the boolean visibleForAllUsers.",
+    "properties": {"visibility_type": {"enum": ["SHOW_FOR_ALL_USERS", "APP_STORE_CONNECT_ONLY"]}}
+  },
+  "create_win_back_offer": {
+    "reason": "Matches WinBackOfferCreateRequest. The bundled WinBackOfferPriceInlineCreate has only type and id, so no inline price form is offered.",
+    "description": "Create a win-back offer for a subscription. All eligibility fields, the start date and the prices are required by Apple.",
+    "properties": {
+      "offer_mode": {"description": "Offer mode"},
+      "promotion_intent": {"description": "Promotion intent"},
+      "price_ids": {"type": "array", "items": {"type": "string"}, "minItems": 1, "description": "winBackOfferPrices identifiers (at least one)"},
+      "start_date": {"type": "string", "format": "date", "description": "First day of the offer (YYYY-MM-DD)"},
+      "end_date": {"type": "string", "format": "date", "description": "Last day of the offer (YYYY-MM-DD)"},
+      "customer_eligibility_paid_subscription_duration_in_months": {"type": "integer", "description": "Minimum months of paid subscription a customer must have had"},
+      "customer_eligibility_time_since_last_subscribed_in_months": {
+        "type": "object",
+        "description": "Months since the customer was last subscribed",
+        "properties": {"minimum": {"type": "integer"}, "maximum": {"type": "integer"}},
+        "required": ["minimum", "maximum"],
+        "additionalProperties": false
+      },
+      "customer_eligibility_wait_between_offers_in_months": {"type": "integer", "description": "Months a customer waits before another win-back offer"},
+      "target_subscription_plan_type": {"type": "string", "description": "Subscription plan the offer applies to"}
+    },
+    "require": ["duration", "offer_mode", "period_count", "priority", "price_ids", "start_date", "customer_eligibility_paid_subscription_duration_in_months", "customer_eligibility_time_since_last_subscribed_in_months"]
+  },
+  "create_subscription_offer_code": {
+    "reason": "The Go handler advertised three fields it never sent; Apple's request has no equivalent.",
+    "drop": {
+      "duration_type": "use duration",
+      "is_active": "Apple's create request has no such field; use update_subscription_offer_code",
+      "total_number_of_codes": "codes are generated after the offer code exists"
+    },
+    "enum_from": {
+      "customer_eligibility": "SubscriptionOfferCodeCreateRequest/customerEligibilities",
+      "offer_eligibility_type": "SubscriptionOfferCodeCreateRequest/offerEligibility"
+    },
+    "properties": {
+      "offer_mode": {"description": "Offer mode"},
+      "prices": {"items": {"type": "object", "properties": {"territory_id": {"type": "string"}, "price_point_id": {"type": "string"}}, "required": ["territory_id", "price_point_id"], "additionalProperties": false}}
+    }
+  },
+  "create_in_app_purchase_offer_code": {
+    "reason": "Unknown keys inside a price were dropped, and the description named the subscription eligibility values.",
+    "properties": {"customer_eligibilities": {"description": "Customer groups that may redeem the offer"}, "prices": {"items": {"type": "object", "properties": {"territory_id": {"type": "string"}, "price_point_id": {"type": "string"}}, "required": ["territory_id", "price_point_id"], "additionalProperties": false}}}
+  },
+  "set_in_app_purchase_price_schedule": {
+    "reason": "Unknown keys inside a price were dropped.",
+    "properties": {"prices": {"items": {"type": "object", "properties": {"price_point_id": {"type": "string"}, "start_date": {"type": "string"}, "end_date": {"type": "string"}}, "required": ["price_point_id"], "additionalProperties": false}}}
+  },
+  "set_app_price_schedule": {
+    "reason": "Unknown keys inside a price were dropped.",
+    "properties": {"prices": {"items": {"type": "object", "properties": {"price_point_id": {"type": "string"}, "start_date": {"type": "string"}, "end_date": {"type": "string"}}, "required": ["price_point_id"], "additionalProperties": false}}}
+  },
+  "create_game_center_activity": {
+    "reason": "StringToStringMap: any key, string values.",
+    "properties": {"properties": {"additionalProperties": {"type": "string"}}}
+  },
+  "update_game_center_activity": {
+    "reason": "StringToStringMap: any key, string values.",
+    "properties": {"properties": {"additionalProperties": {"type": "string"}}}
+  },
+  "upload_build_file": {
+    "reason": "The upload handler builds this request, so the generator cannot see the mapping.",
+    "enum_from": {"asset_type": "BuildUploadFileCreateRequest/assetType", "uti": "BuildUploadFileCreateRequest/uti"}
+  },
+  "upload_background_asset_file": {
+    "reason": "The upload handler builds this request, so the generator cannot see the mapping.",
+    "enum_from": {"asset_type": "BackgroundAssetUploadFileCreateRequest/assetType"}
+  },
+  "get_sales_report": {
+    "reason": "The report handler builds this query, so the generator cannot see the mapping.",
+    "enum_from": {"report_type": "/v1/salesReports?filter[reportType]", "report_sub_type": "/v1/salesReports?filter[reportSubType]", "frequency": "/v1/salesReports?filter[frequency]"},
+    "properties": {"report_type": {"description": "Report type"}, "report_sub_type": {"description": "Report sub-type. Apple allows only some combinations with report_type and frequency."}}
+  },
+  "get_finance_report": {
+    "reason": "The report handler builds this query, so the generator cannot see the mapping.",
+    "enum_from": {"report_type": "/v1/financeReports?filter[reportType]"}
+  },
+  "update_win_back_offer": {
+    "reason": "The description named a value that Apple does not have.",
+    "properties": {"promotion_intent": {"description": "Promotion intent"}}
+  }
+}
