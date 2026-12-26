@@ -13,6 +13,11 @@ use std::{
     time::Duration,
 };
 
+mod refusal;
+#[cfg(test)]
+mod refusal_tests;
+use refusal::{Refusal, Session};
+
 const REQUEST: &str = "renewal.request.json";
 const STATUS: &str = "renewal.status.json";
 const HOST_STATE: &str = "renewal.host.json";
@@ -80,7 +85,10 @@ impl Reason {
         }
     }
     fn terminal(self) -> bool {
-        !matches!(self, Self::Network | Self::Keychain | Self::Storage)
+        !matches!(
+            self,
+            Self::Network | Self::Keychain | Self::Storage | Self::ReadRefused
+        )
     }
     fn label(self) -> &'static str {
         match self {
@@ -148,6 +156,13 @@ pub(crate) fn configured_wait() -> Result<Duration> {
     Ok(Duration::from_secs(seconds))
 }
 fn action_error(status: &Status) -> Result<()> {
+    if status.state == State::RetryLater || matches!(status.reason, Some(Reason::ReadRefused)) {
+        let delay = status
+            .retry_after
+            .saturating_sub(Utc::now().timestamp())
+            .max(0);
+        bail!("reviewer_auth_required: automatic renewal pending, retry eligible in {delay}s");
+    }
     if let Some(reason) = status.reason {
         bail!(
             "reviewer_auth_required: {}; run script/docker/reviewer-login.sh stack --fresh on the Mac host",
@@ -258,6 +273,12 @@ fn host_lock(root: &Path) -> Result<Option<HostLock>> {
         Err(_) => bail!("reviewer_renewal_lock_unavailable"),
     }
 }
+fn publish(host: &Path, shared: &Path, status: &Status) -> Result<State> {
+    let value = serde_json::to_value(status)?;
+    atomic_json(&host.join(HOST_STATE), &value)?;
+    atomic_json(&shared.join(STATUS), &value)?;
+    Ok(status.state)
+}
 async fn run_with<F, Fut>(source: &Path, shared: &Path, host: &Path, auth: F) -> Result<State>
 where
     F: FnOnce() -> Fut,
@@ -268,27 +289,69 @@ where
     };
     let generation = source_generation(source)?;
     let observed_request = request_stamp(shared)?;
-    // This container-written refusal is advisory. Invalid data must neither
-    // select credentials nor prevent the host from checking its own session.
-    if let Ok(Some(refused)) = read_status(&shared.join(READ_REFUSED))
-        && refused.generation == generation
-        && refused.state == State::NeedsUser
-        && matches!(refused.reason, Some(Reason::ReadRefused))
-    {
-        atomic_json(&host.join(HOST_STATE), &serde_json::to_value(&refused)?)?;
-        atomic_json(&shared.join(STATUS), &serde_json::to_value(&refused)?)?;
-        return Ok(State::NeedsUser);
-    }
-    if let Some(status) = read_status(&host.join(HOST_STATE))?
+    let mut refusal = Refusal::load(host)?;
+    // The host's own decisions come first; a container-written marker cannot replace them.
+    if let Some(mut status) = read_status(&host.join(HOST_STATE))?
         && status.generation == generation
-        && (status.state == State::NeedsUser
-            || status.state == State::RetryLater && status.retry_after > Utc::now().timestamp())
     {
-        atomic_json(&shared.join(STATUS), &serde_json::to_value(&status)?)?;
-        return Ok(status.state);
+        let now = Utc::now().timestamp();
+        if status.state == State::NeedsUser && matches!(status.reason, Some(Reason::ReadRefused)) {
+            // Older versions latched a refused read until a human login.
+            status.state = State::RetryLater;
+            status.retry_after = status
+                .checked_at
+                .saturating_add(refusal::BASE_DELAY)
+                .clamp(0, now.saturating_add(refusal::BASE_DELAY));
+            refusal.adopt(
+                refusal::pending_marker(shared, &generation),
+                Session::observe(source, shared, &generation).await,
+                status.retry_after,
+            );
+            refusal.save(host)?;
+            publish(host, shared, &status)?;
+        }
+        if status.state == State::NeedsUser
+            || status.state == State::RetryLater && status.retry_after > now
+        {
+            atomic_json(&shared.join(STATUS), &serde_json::to_value(&status)?)?;
+            return Ok(status.state);
+        }
+    }
+    if let Some(marker) = refusal::pending_marker(shared, &generation)
+        && !refusal.has_consumed(marker)
+    {
+        let session = Session::observe(source, shared, &generation).await;
+        if refusal.still_refused(&session) {
+            refusal.absorb(marker);
+            refusal.save(host)?;
+        } else {
+            let now = Utc::now().timestamp();
+            let retry_after = refusal.consume(marker, session, now);
+            refusal.save(host)?;
+            return publish(
+                host,
+                shared,
+                &Status {
+                    version: 1,
+                    state: State::RetryLater,
+                    generation,
+                    checked_at: now,
+                    retry_after,
+                    reason: Some(Reason::ReadRefused),
+                    request_stamp: observed_request,
+                },
+            );
+        }
     }
     let result = tokio::time::timeout(Duration::from_secs(120), auth()).await;
+    let generation = source_generation(source)?;
     let (state, reason) = match result {
+        // A successful check of the very session Apple refused proves nothing new.
+        Ok(Ok(_))
+            if refusal.still_refused(&Session::observe(source, shared, &generation).await) =>
+        {
+            (State::RetryLater, Some(Reason::ReadRefused))
+        }
         Ok(Ok(_)) => (State::Ready, None),
         Ok(Err(e)) => {
             let reason = Reason::from_error(&e.to_string());
@@ -304,22 +367,28 @@ where
         Err(_) => (State::RetryLater, Some(Reason::Network)),
     };
     let now = Utc::now().timestamp();
-    let status = Status {
-        version: 1,
-        state,
-        generation: source_generation(source)?,
-        checked_at: now,
-        retry_after: if state == State::RetryLater {
-            now + 300
-        } else {
-            0
-        },
-        reason,
-        request_stamp: observed_request,
+    let retry_after = match (state, reason) {
+        (State::RetryLater, Some(Reason::ReadRefused)) => {
+            let retry_after = refusal.extend(now);
+            refusal.save(host)?;
+            retry_after
+        }
+        (State::RetryLater, _) => now + 300,
+        _ => 0,
     };
-    atomic_json(&host.join(HOST_STATE), &serde_json::to_value(&status)?)?;
-    atomic_json(&shared.join(STATUS), &serde_json::to_value(&status)?)?;
-    Ok(state)
+    publish(
+        host,
+        shared,
+        &Status {
+            version: 1,
+            state,
+            generation,
+            checked_at: now,
+            retry_after,
+            reason,
+            request_stamp: observed_request,
+        },
+    )
 }
 /// Runs on the Mac host, never inside the reviewer MCP request or Linux container.
 pub async fn run_once() -> Result<Value> {
@@ -345,6 +414,7 @@ fn clear_after_login(host: &Path) -> Result<()> {
         reason: None,
         request_stamp: None,
     };
+    Refusal::default().save(host)?;
     atomic_json(&host.join(HOST_STATE), &serde_json::to_value(&status)?)?;
     atomic_json(
         &crate::reviewer::state_root()?.join(READ_REFUSED),
@@ -637,7 +707,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn refused_read_after_ready_preflight_requires_user_action() {
+    async fn refused_read_after_ready_preflight_starts_a_cooldown() {
         let dir = tempfile::tempdir().unwrap();
         let source = dir.path().join("credentials/session.cookie");
         atomic_json(&source, &json!({"cookies":[]})).unwrap();
@@ -652,11 +722,11 @@ mod tests {
         mark_read_refused(&source, &shared, &source_generation(&source).unwrap()).unwrap();
         assert_eq!(
             run_with(&source, &shared, &host, || async {
-                panic!("a refused replay must stop automatic authentication")
+                panic!("a refused replay must cool down before authenticating again")
             })
             .await
             .unwrap(),
-            State::NeedsUser
+            State::RetryLater
         );
         let status: Value =
             serde_json::from_slice(&private_read(&shared.join(STATUS), MAX_STATE).unwrap())
