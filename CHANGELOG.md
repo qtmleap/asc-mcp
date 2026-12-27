@@ -11,6 +11,10 @@ under `## [Unreleased]` until a release is cut.
 
 ## [Unreleased]
 
+### Changed
+- Compose waits up to 30 seconds for macOS host session renewal by default; set
+  `ASC_REVIEW_RENEWAL_WAIT_SECS=0` to disable it, for example without the host agent.
+
 ### Fixed
 - `set_app_price_schedule` sends Apple `${price-N}` inline price IDs and rejects empty `prices`; age-rating updates reject unknown arguments, invalid enums and nulls.
 - Preserve sanitized Apple API error details and the completed stage of a failed

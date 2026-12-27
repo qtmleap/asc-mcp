@@ -1,6 +1,8 @@
 use super::*;
 use httpmock::prelude::{GET, MockServer, POST};
 
+mod connection_status;
+
 fn renewed_session(path: &Path) {
     atomic_json(path, &json!({"cookies":[{"name":"session","value":"renewed-fixture","domain":"apple.com","path":"/"}]})).unwrap();
 }
