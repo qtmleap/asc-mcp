@@ -74,6 +74,8 @@ Use `stack` instead of `standalone` for the shared LocalGPT deployment.
 
 The helper remembers the confirmed Apple ID and team, saves the confirmed password in macOS Keychain and reuses trusted-device cookies. Its LaunchAgent checks periodically and wakes on the advisory renewal marker. Persist `ASC_REVIEW_RENEWAL_WAIT_SECS=30` in private `runtime.env` across later service recreation. Docker credentials stay read-only; Keychain and login trust stay on the host.
 
+If Apple rejects the replayed read too, the host helper does not latch a user-action stop. It waits five minutes before authenticating again, doubling the delay for repeated rejections up to one hour and resetting it after a quiet hour. Reads can still fail during the cooldown. The next scheduled check or renewal request after the cooldown triggers the retry.
+
 Required verification, rejected credentials, unavailable Keychain access and team changes produce a sanitized user-action state and stop automatic password attempts. Re-run interactive login when required; `--fresh` enrolls a replacement password. Never pass passwords/codes through chat, MCP arguments, argv or environment. The service waits at most 30 seconds and replays GET once, never POST.
 
 Linux retains `./script/docker/reviewer-login.sh stack` (or `standalone`) in a disposable interactive login container. It remembers the account but does not store passwords or renew unattended. Confirmed login writes the configured cookie source, reloaded without restart. Failed authentication does not replace the source.

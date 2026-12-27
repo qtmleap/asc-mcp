@@ -791,6 +791,10 @@ impl Reviewer {
                     eprintln!(
                         "reviewer_renewal_refusal_unwritable: rejection marker could not be saved"
                     );
+                } else if !self.recovery_wait.is_zero() {
+                    bail!(
+                        "reviewer_auth_required: Apple rejected the renewed session; automatic renewal requested"
+                    );
                 }
                 bail!(
                     "reviewer_auth_required: Apple rejected the renewed session; run script/docker/reviewer-login.sh stack --fresh on the Mac host"

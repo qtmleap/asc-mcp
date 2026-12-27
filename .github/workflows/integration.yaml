@@ -44,8 +44,8 @@ jobs:
       fail-fast: false
       matrix:
         os: ${{ fromJSON(inputs.test-os || '["Linux","macos-latest"]') }}
-    # Linux uses the docker-capable X64 fleet; other values select a native self-hosted runner by label.
-    runs-on: ${{ fromJSON((needs['ci-change-scope'].result == 'success' && needs['ci-change-scope'].outputs.docs_only == 'true') && '["self-hosted","ubuntu-latest"]' || toJSON(matrix.os == 'Linux' && fromJSON('["self-hosted","Linux","X64","docker"]') || fromJSON(format('["self-hosted","{0}"]', matrix.os)))) }}
+    # Linux uses the docker-capable X64 fleet; macOS uses a GitHub-hosted runner.
+    runs-on: ${{ fromJSON((needs['ci-change-scope'].result == 'success' && needs['ci-change-scope'].outputs.docs_only == 'true') && '["self-hosted","ubuntu-latest"]' || matrix.os == 'macos-latest' && '["macos-15"]' || toJSON(matrix.os == 'Linux' && fromJSON('["self-hosted","Linux","X64","docker"]') || fromJSON(format('["self-hosted","{0}"]', matrix.os)))) }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
