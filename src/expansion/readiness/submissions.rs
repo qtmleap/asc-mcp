@@ -89,7 +89,14 @@ async fn contents(client: &ApiClient, submission: &Value, commerce: &mut Check) 
     let label = submission["id"].as_str().unwrap_or("?");
     let items = match fetch::child("/v1/reviewSubmissions", &submission["id"], "/items") {
         Ok(path) => {
-            let include = ITEM_LINKS.map(|(name, _)| name).join(",");
+            // App Store Connect rejects `include` containing both
+            // `appStoreVersionExperiment` and `appStoreVersionExperimentV2` (HTTP 400).
+            let include = ITEM_LINKS
+                .into_iter()
+                .map(|(name, _)| name)
+                .filter(|name| *name != "appStoreVersionExperimentV2")
+                .collect::<Vec<_>>()
+                .join(",");
             fetch::list(client, &path, &[("include", &include)]).await
         }
         Err(reason) => Err(reason),

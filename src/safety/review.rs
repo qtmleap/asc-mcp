@@ -23,6 +23,11 @@ const ITEM_KINDS: [&str; 14] = [
     "subscriptionVersion",
     "subscriptionGroupVersion",
 ];
+/// `include` parameter for `GET /v1/reviewSubmissions/{id}/items`.
+/// `appStoreVersionExperimentV2` is omitted because App Store Connect rejects
+/// requests that include both `appStoreVersionExperiment` and
+/// `appStoreVersionExperimentV2` with HTTP 400 (`PARAMETER_ERROR.INVALID`).
+const ITEM_INCLUDE: &str = "appStoreVersion,appCustomProductPageVersion,appStoreVersionExperiment,appEvent,backgroundAssetVersion,gameCenterAchievementVersion,gameCenterActivityVersion,gameCenterChallengeVersion,gameCenterLeaderboardSetVersion,gameCenterLeaderboardVersion,inAppPurchaseVersion,subscriptionVersion,subscriptionGroupVersion";
 /// Stands for the ID Apple assigns in the first request.
 const NEW_ID: &str = "${id of the created reviewSubmission}";
 
@@ -120,7 +125,7 @@ pub async fn submit_submission(client: &ApiClient, args: &Value) -> Result<Plan>
     let list = list(
         client,
         &plan::path("v1/reviewSubmissions", id, "/items")?,
-        &[("include", &ITEM_KINDS.join(","))],
+        &[("include", ITEM_INCLUDE)],
     )
     .await?;
     let items = sorted(
