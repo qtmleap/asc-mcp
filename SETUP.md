@@ -36,6 +36,12 @@ Over HTTP the local-file notary tools (`submit_notarization`,
 `staple_notarization`) stay disabled until `ASC_NOTARY_ALLOWED_DIRS` or
 `--notary-allowed-dirs` names the directories they may read.
 
+## HTTP notifications
+
+Only `serve-http` sends Slack or Discord notifications; `serve` and the other CLI commands do not.
+Set a webhook URL to enable them. Settings, events and delivery limits are in the
+[notification guide](docs/notifications.md).
+
 ## Native credentials
 
 ```sh

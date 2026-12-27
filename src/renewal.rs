@@ -13,6 +13,8 @@ use std::{
     time::Duration,
 };
 
+#[cfg(test)]
+mod attention_tests;
 mod refusal;
 #[cfg(test)]
 mod refusal_tests;
@@ -144,6 +146,36 @@ pub(crate) fn source_generation(source: &Path) -> Result<String> {
         source,
         1024 * 1024,
     )?)))
+}
+/// Whether the published host status asks for a person, for the current source only.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum RenewalAttention {
+    None,
+    Transient,
+    NeedsUser {
+        generation: String,
+        reason: Option<String>,
+    },
+}
+/// Read-only: never wakes the host, takes a lock or writes. A status about another source
+/// generation says nothing about this one, and a refused read is a cooldown, not a user action.
+pub(crate) fn inspect_attention(source: &Path, root: &Path) -> Result<RenewalAttention> {
+    let Some(status) = read_status(&root.join(STATUS))? else {
+        return Ok(RenewalAttention::None);
+    };
+    if status.generation != source_generation(source)? {
+        return Ok(RenewalAttention::None);
+    }
+    Ok(match (status.state, status.reason) {
+        (State::Ready, _) => RenewalAttention::None,
+        (State::RetryLater | State::Busy, _) | (State::NeedsUser, Some(Reason::ReadRefused)) => {
+            RenewalAttention::Transient
+        }
+        (State::NeedsUser, reason) => RenewalAttention::NeedsUser {
+            generation: status.generation,
+            reason: reason.map(|reason| reason.label().to_owned()),
+        },
+    })
 }
 pub(crate) fn configured_wait() -> Result<Duration> {
     let seconds = std::env::var("ASC_REVIEW_RENEWAL_WAIT_SECS")

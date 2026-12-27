@@ -8,7 +8,12 @@ mod sse;
 #[cfg(test)]
 mod tests;
 
-use crate::{notary::LocalFilePolicy, output::progress, protocol::Server};
+use crate::{
+    notary::LocalFilePolicy,
+    notify::{self, NotifyConfig},
+    output::progress,
+    protocol::Server,
+};
 use anyhow::{Result, bail};
 use axum::{
     Router,
@@ -145,15 +150,35 @@ fn socket_address(addr: &str, options: &Options) -> Result<std::net::SocketAddr>
     }
     Ok(socket)
 }
+/// Time for open TLS connections to finish after an interrupt.
+const TLS_DRAIN: Duration = Duration::from_secs(10);
+
 pub async fn serve(server: Arc<Server>, addr: &str, options: Options) -> Result<()> {
+    serve_with_notifications(server, addr, options, None).await
+}
+/// [`serve`], plus the notification task while the listener runs.
+pub async fn serve_with_notifications(
+    server: Arc<Server>,
+    addr: &str,
+    options: Options,
+    notify: Option<NotifyConfig>,
+) -> Result<()> {
+    if notify.is_some() {
+        notify::preflight(&server)?;
+    }
     let socket = socket_address(addr, &options)?;
     let listener = tokio::net::TcpListener::bind(socket).await?;
-    axum::serve(listener, router(server, options))
+    let notifier = notify
+        .map(|config| notify::Background::spawn(server.clone(), config, std::future::ready(true)));
+    let served = axum::serve(listener, router(server, options))
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;
         })
-        .await?;
-    Ok(())
+        .await;
+    if let Some(notifier) = notifier {
+        notifier.stop().await;
+    }
+    Ok(served?)
 }
 /// Native TLS listener; certificates stay local and are never tool arguments.
 pub async fn serve_tls(
@@ -163,12 +188,47 @@ pub async fn serve_tls(
     cert: &str,
     key: &str,
 ) -> Result<()> {
+    serve_tls_with_notifications(server, addr, options, cert, key, None).await
+}
+/// [`serve_tls`], plus the notification task while the listener runs.
+pub async fn serve_tls_with_notifications(
+    server: Arc<Server>,
+    addr: &str,
+    options: Options,
+    cert: &str,
+    key: &str,
+    notify: Option<NotifyConfig>,
+) -> Result<()> {
+    if notify.is_some() {
+        notify::preflight(&server)?;
+    }
     let socket = socket_address(addr, &options)?;
     // The TLS private key must never be uploadable through a local-file tool.
     crate::notary::denylist::register_credential_path(key.into());
     let config = axum_server::tls_rustls::RustlsConfig::from_pem_file(cert, key).await?;
-    axum_server::bind_rustls(socket, config)
+    let listener = axum_server::bind_rustls(socket, config);
+    let Some(notify) = notify else {
+        listener
+            .serve(router(server, options).into_make_service())
+            .await?;
+        return Ok(());
+    };
+    let handle = axum_server::Handle::new();
+    let bound = handle.clone();
+    let notifier = notify::Background::spawn(server.clone(), notify, async move {
+        bound.listening().await.is_some()
+    });
+    let interrupted = handle.clone();
+    let interrupt = tokio::spawn(async move {
+        if tokio::signal::ctrl_c().await.is_ok() {
+            interrupted.graceful_shutdown(Some(TLS_DRAIN));
+        }
+    });
+    let served = listener
+        .handle(handle)
         .serve(router(server, options).into_make_service())
-        .await?;
-    Ok(())
+        .await;
+    interrupt.abort();
+    notifier.stop().await;
+    Ok(served?)
 }

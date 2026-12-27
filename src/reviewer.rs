@@ -34,6 +34,7 @@ mod guidance;
 mod monitor;
 #[cfg(test)]
 mod monitor_tests;
+mod notify_read;
 mod plan;
 #[cfg(test)]
 mod plan_tests;

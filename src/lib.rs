@@ -9,6 +9,7 @@ pub mod expansion;
 pub mod fastlane;
 pub mod http;
 pub mod notary;
+pub mod notify;
 pub mod output;
 pub mod protocol;
 pub mod provisioning;
