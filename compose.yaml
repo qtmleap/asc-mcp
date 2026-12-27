@@ -15,6 +15,9 @@ services:
       HOME: /state
       ASC_REVIEW_COOKIE_PATH: /run/asc-mcp/session.cookie
       ASC_REVIEW_RENEWAL_WAIT_SECS: ${ASC_REVIEW_RENEWAL_WAIT_SECS:-30}
+      # script/docker/mcp.sh copies file_path artifacts to /tmp and removes them.
+      # Never allow the credentials (/run/asc-mcp) or state (/state) mounts.
+      ASC_NOTARY_ALLOWED_DIRS: ${ASC_NOTARY_ALLOWED_DIRS:-/tmp}
     ports:
       - '127.0.0.1:${ASC_MCP_PORT:-8878}:8080'
     volumes:
@@ -31,7 +34,7 @@ services:
           create_host_path: false
     read_only: true
     tmpfs:
-      - /tmp:size=16m,mode=1777
+      - /tmp:size=2g,mode=1777
     cap_drop: [ALL]
     security_opt: ['no-new-privileges:true']
     init: true

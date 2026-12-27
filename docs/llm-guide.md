@@ -381,9 +381,10 @@ operator creates the group in App Store Connect instead.
 
 **2. Upload, once.** `file_path` is opened by the **server**. Over HTTP it is refused
 unless the operator lists directories in `ASC_NOTARY_ALLOWED_DIRS`
-([upload policy](features/uploads.md)). With Docker, host paths also do not exist in the
-container by default, so the operator streams the file to the running server instead, with the
-token already in their shell:
+([upload policy](features/uploads.md)). With Docker, a client connected through
+`script/docker/mcp.sh` passes the local path as is; never ask the user to copy the file
+([how](features/uploads.md#docker)). Over HTTP to a container, the operator streams the
+file to the running server instead, with the token already in their shell:
 
 ```sh
 printf 'Authorization: Bearer %s\n' "${ASC_MCP_AUTH_TOKENS%%,*}" | curl -sS -X POST \
@@ -393,7 +394,7 @@ printf 'Authorization: Bearer %s\n' "${ASC_MCP_AUTH_TOKENS%%,*}" | curl -sS -X P
   --data-binary @./Demo.ipa
 ```
 
-With a native server (or a path the server really can read), use `upload_build`:
+With `mcp.sh`, a native server, or a path the server really can read, use `upload_build`:
 
 ```json
 {"app_id": "1000000001", "version": "1.2.0", "build_number": "42",
@@ -591,7 +592,7 @@ changes between builds, use `get_performance_regression_summary` with `app_id` o
 | `~/.config/asc-mcp/state/` | `/state/` | read-write |
 
 `ASC_PRIVATE_KEY_PATH` and other configured paths are container paths. Project
-directories are not mounted. Never read or copy files from these private
+directories are not mounted; `mcp.sh` copies `file_path` artifacts to `/tmp` for one call. Never read or copy files from these private
 directories, and never delete state to get past a blocked write.
 
 ## Uncertain results

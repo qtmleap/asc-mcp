@@ -16,6 +16,9 @@ under `## [Unreleased]` until a release is cut.
   `ASC_REVIEW_RENEWAL_WAIT_SECS=0` to disable it, for example without the host agent.
 
 ### Fixed
+- `upload_build` and other `file_path` tools accept local paths with the Docker setup. `script/docker/mcp.sh` copies the
+  file into the container's `/tmp` for that call and then removes it; nothing has to be mounted or copied by hand. The
+  container's `/tmp` grows to 2 GB and is the only directory `file_path` may name, also for `docker exec ... serve`.
 - `set_app_price_schedule` sends Apple `${price-N}` inline price IDs and rejects empty `prices`; age-rating updates reject unknown arguments, invalid enums and nulls.
 - Preserve sanitized Apple API error details and the completed stage of a failed
   review submission without replaying writes or dropping the underlying cause.
