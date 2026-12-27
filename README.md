@@ -311,6 +311,13 @@ set `ASC_REVIEW_RENEWAL_WAIT_SECS=0` in `runtime.env` and recreate the service w
 `./script/docker/compose.sh standalone up -d --force-recreate asc-mcp`
 ([details](docs/docker-sidecar.md#log-in-or-renew-the-reviewer-session)).
 
+## Slack and Discord notifications (optional)
+
+The HTTP server (`serve-http`, including the Docker service) can poll App Store Connect and post
+review, build and TestFlight changes to a Slack or Discord incoming webhook. stdio `serve` does not.
+It stays off until you set `ASC_NOTIFY_SLACK_WEBHOOK_URL` or `ASC_NOTIFY_DISCORD_WEBHOOK_URL`, and
+the first successful poll sends nothing. See the [notification guide](docs/notifications.md).
+
 ## Optional: shared LocalGPT stack
 
 To run beside an existing LocalGPT checkout (sibling `../local-gpt` or

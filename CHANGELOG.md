@@ -33,6 +33,8 @@ under `## [Unreleased]` until a release is cut.
   redirects without exposing response bodies, cookies or redirect destinations.
 
 ### Added
+- Optional [Slack and Discord notifications](docs/notifications.md) for App Store and TestFlight
+  status changes, Apple reviewer messages and sign-in issues when running `serve-http`.
 - `get_app_info`, `update_app_info_categories` and `list_app_price_schedule_prices` public API tools; `list_app_store_review_attachments` accepts `review_detail_id`; `update_age_rating_declaration` forwards Apple's newer typed fields.
 - Build selection/read-back and screenshot-set creation tools for App Store
   submission preparation, backed by Apple's public API.

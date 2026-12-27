@@ -2,6 +2,7 @@ use anyhow::{Result, bail};
 use asc_mcp::{
     developer::DeveloperPortal,
     discovery, fastlane, http,
+    notify::NotifyConfig,
     protocol::{Context, Server},
     reviewer::{self, Reviewer},
 };
@@ -118,13 +119,19 @@ async fn run() -> Result<()> {
                     notary_allowed_dirs.as_deref(),
                 )?),
             };
-            match (tls_cert, tls_key) {
-                (Some(cert), Some(key)) => {
-                    http::serve_tls(Arc::new(Server::from_env()?), &addr, options, &cert, &key)
+            let tls = match (tls_cert, tls_key) {
+                (Some(cert), Some(key)) => Some((cert, key)),
+                (None, None) => None,
+                _ => bail!("--tls-cert and --tls-key must be provided together"),
+            };
+            let notify = NotifyConfig::from_env()?;
+            let server = Arc::new(Server::from_env()?);
+            match tls {
+                Some((cert, key)) => {
+                    http::serve_tls_with_notifications(server, &addr, options, &cert, &key, notify)
                         .await
                 }
-                (None, None) => http::serve(Arc::new(Server::from_env()?), &addr, options).await,
-                _ => bail!("--tls-cert and --tls-key must be provided together"),
+                None => http::serve_with_notifications(server, &addr, options, notify).await,
             }
         }
         Command::Tools => {

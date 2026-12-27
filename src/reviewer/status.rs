@@ -114,7 +114,7 @@ fn rejection_attributes(attributes: &Value) -> Value {
     json!({"reasons":reasons})
 }
 /// Current state string; appVersionState wins, appStoreState only when it is absent.
-fn current_state(version: &Value) -> Option<&str> {
+pub(super) fn current_state(version: &Value) -> Option<&str> {
     match &version["app_version_state"] {
         Value::Null => version["app_store_state"].as_str(),
         v => v.as_str(),
@@ -310,7 +310,7 @@ impl Reviewer {
     }
 
     /// Both resources are required; either failure fails the whole read.
-    async fn fetch_app(&self, id: &str) -> Result<(Vec<Value>, Vec<Value>)> {
+    pub(super) async fn fetch_app(&self, id: &str) -> Result<(Vec<Value>, Vec<Value>)> {
         let versions_path = format!("/iris/v1/apps/{id}/appStoreVersions");
         let submissions_path = format!("/iris/v1/apps/{id}/reviewSubmissions");
         let versions_query = [("limit", "200")];

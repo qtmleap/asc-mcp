@@ -9,7 +9,7 @@ mod compound;
 mod guard;
 mod page;
 pub mod progress;
-mod redact;
+pub(crate) mod redact;
 mod schema;
 mod secrets;
 mod sections;
