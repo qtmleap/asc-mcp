@@ -100,8 +100,8 @@ cargo test --all-targets --locked
   `test-os`, e.g. `["Linux","macos-latest","Windows"]`; Windows needs a matching
   self-hosted runner.
 - `.github/workflows/deployment.yaml` runs on `master` pushes, `v*` tags and manual
-  dispatch, reusing the Linux checks. It builds amd64 natively and arm64 under QEMU
-  (90-minute limit), smokes each image and publishes a multi-platform manifest to
+  dispatch, reusing the Linux checks. It builds amd64 on self-hosted x64 and arm64 on native `ubuntu-24.04-arm`
+  (30-minute arm64 limit), smokes each image and publishes a multi-platform manifest to
   `ghcr.io/qtmleap/asc-mcp` with version and commit tags; default-branch builds
   also update `latest`. Release tags must match `Cargo.toml`.
 - `.github/workflows/release.yml` packages native binaries for version tags; manual
