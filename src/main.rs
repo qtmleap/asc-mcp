@@ -12,6 +12,8 @@ use std::{path::PathBuf, sync::Arc};
 // `mod reviewer_cli;` alone would look for src/reviewer_cli.rs, next to the library.
 #[path = "main/reviewer_cli.rs"]
 mod reviewer_cli;
+#[path = "main/stage.rs"]
+mod stage;
 #[path = "main/stdio.rs"]
 mod stdio;
 
@@ -70,6 +72,18 @@ enum Command {
         /// Explicitly accept a different App Store Connect team after human login.
         #[arg(long)]
         accept_provider_change: bool,
+    },
+    /// Internal: copies stdin into the container for script/docker/mcp.sh.
+    #[command(hide = true)]
+    StageFile {
+        id: String,
+        size: u64,
+        name: String,
+    },
+    /// Internal: removes what stage-file created.
+    #[command(hide = true)]
+    UnstageFile {
+        id: String,
     },
 }
 #[tokio::main]
@@ -194,6 +208,11 @@ async fn run() -> Result<()> {
             println!("Session imported privately to {}", path.display());
             Ok(())
         }
+        Command::StageFile { id, size, name } => {
+            let input = std::io::stdin().lock();
+            stage::put(stage::ROOT.as_ref(), &id, size, &name, input)
+        }
+        Command::UnstageFile { id } => stage::remove(stage::ROOT.as_ref(), &id),
     }
 }
 /// Listing stays possible while the API key settings are incomplete. Any other

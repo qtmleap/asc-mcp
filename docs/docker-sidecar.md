@@ -65,6 +65,10 @@ reject a session and require an explicit login. Changes to
 `runtime.env` require recreating the service. Neither the Docker socket nor a
 source/workspace mount is required by this sidecar.
 
+Host files are not mounted. `script/docker/mcp.sh` copies a `file_path` artifact into
+the container's `/tmp`, a 2 GB memory-backed filesystem, for the length of one call
+([details](features/uploads.md#docker)).
+
 ## Log in or renew the reviewer session
 
 On macOS, install the native host helper and enroll once:

@@ -241,7 +241,7 @@ value in one of the first five settings stops startup.
 | `ASC_TOOLS_ALLOW` | Adds tools or toolsets to `ASC_TOOLSETS`. Set alone, it is the complete list of what is offered |
 | `ASC_TOOLS_DENY` | Removes tools or toolsets; always wins |
 | `ASC_APP_ALLOWLIST=1000000001` | Allows only these app IDs. Any call whose app cannot be determined is refused. This **rules out whole areas**, such as signing, sales and finance reports, most subscription tools and account-wide data; see [the list](docs/features/discovery.md#app-allowlist) |
-| `ASC_NOTARY_ALLOWED_DIRS` | Absolute directories for `file_path` uploads, notarization and saved attachments. Over HTTP, local paths are off without it. The Docker setup mounts no such directory; add a separate mount, never the credentials or state directory |
+| `ASC_NOTARY_ALLOWED_DIRS` | Absolute directories for `file_path` uploads, notarization and saved attachments. Over HTTP, local paths are off without it. Docker defaults to the container's `/tmp`, which [`mcp.sh`](docs/features/uploads.md#docker) fills for you. Never list the credentials or state directory |
 | `ASC_REDACT_PERSONAL_DATA=true` | Also masks names, emails, phone numbers and device IDs in results. Any value other than `true` or `1` leaves it off |
 
 Toolsets: `core`, `release`, `metadata`, `testflight`, `commerce`, `gamecenter`, `reports`,
@@ -322,8 +322,10 @@ credentials.
 codex mcp add asc-review -- "$PWD/script/docker/mcp.sh"
 ```
 
-`mcp.sh` is a stdio bridge for the **stack only**: it uses the already-running
-stack container. Standalone users connect over HTTP as above. Containers on the
+`mcp.sh` is a stdio bridge to the already-running container, in either mode. It needs
+Python 3, and `ASC_MCP_CONTAINER` if several `asc-mcp` containers run. Use it instead of
+HTTP or a plain `docker exec` to upload local files: it copies each `file_path` into the
+container for that call ([details](docs/features/uploads.md#docker)). Containers on the
 stack reach the service at `http://asc-mcp:8080/mcp`.
 
 ## Feature details

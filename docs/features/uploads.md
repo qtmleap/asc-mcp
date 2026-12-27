@@ -32,6 +32,30 @@ ASC_NOTARY_ALLOWED_DIRS="/srv/artifacts:/srv/screenshots" asc-mcp serve-http
 **Upgrading:** a stdio server that already sets `ASC_NOTARY_ALLOWED_DIRS` now applies it to uploads too. An HTTP
 server without it no longer reads `file_path`. Add the artifact directory, or send base64.
 
+## Docker
+
+The container cannot see host files. Connect the MCP client through `script/docker/mcp.sh` and pass ordinary local
+paths; no mount or manual copy is needed. For each `tools/call` whose `file_path` is an existing local file, the bridge:
+
+1. streams the file to `/tmp/asc-stage-<id>/<file name>` in the container and sends that path to the server;
+2. removes the copy when the call is answered or cancelled, or when the bridge exits.
+
+- The bridge refuses symlinks, anything that is not a regular file, and everything in the asc-mcp configuration
+  directory, by any path or hardlink. The server's own checks still apply to the copy.
+- `/tmp` is the only allowed directory in the container. If you change `ASC_NOTARY_ALLOWED_DIRS`, keep `/tmp` in it.
+- Each bridge accepts up to 16 staged calls at once, including copies still being removed. Retry excess calls later.
+- `/tmp` holds 2 GB in memory, shared by all running uploads. It is emptied when the container restarts, which also
+  clears a copy left behind if the bridge was killed with `SIGKILL` or Docker finished a transfer after cleanup.
+- `download_review_attachment` and `staple_notarization` write to `file_path`, so their paths are not translated.
+- A path that does not exist locally is passed on unchanged.
+- The bridge needs `asc-mcp` of the same version in the container: it uses its internal `stage-file` command.
+
+HTTP clients and a plain `docker exec ... serve` have no bridge. They need `POST /v1/builds/upload`,
+`file_data_base64`, or a file already in the container's `/tmp`. One stdio message may be at most 64 MiB and one
+`/mcp` request 256 MiB, so base64 fits files up to about 48 MB and 190 MB.
+
+**Upgrading:** `docker exec ... serve` used to read any file in the container. It now reads only `/tmp`.
+
 ## What is always refused
 
 - A path whose last component is a symlink. With allowed directories, a symlinked directory below the listed one
@@ -59,6 +83,8 @@ Never open a caller-supplied path directly. `src/uploads/files.rs` has:
 
 `uploads::deliver` sends a reserved asset's chunks to Apple's storage hosts. A feature that keeps credentials in a
 new location must pass each path to `notary::denylist::register_credential_path` at startup.
+
+The Docker bridge is `script/docker/mcp-stdio-proxy.py`, tested by `mcp_stdio_proxy_test.py` beside it.
 
 The policy tests are in `src/uploads/files_tests.rs` and `tests/upload_file_policy.rs`. The second one fails if a
 catalogue tool with `file_path` is not covered.
