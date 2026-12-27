@@ -32,6 +32,10 @@ asc-mcp serve-http --addr :8080 \
 Non-loopback listeners require bearer tokens; browser origins must be explicitly
 allowed. Optional TLS uses paired `--tls-cert` / `--tls-key`.
 
+Over HTTP the local-file notary tools (`submit_notarization`,
+`staple_notarization`) stay disabled until `ASC_NOTARY_ALLOWED_DIRS` or
+`--notary-allowed-dirs` names the directories they may read.
+
 ## Native credentials
 
 ```sh

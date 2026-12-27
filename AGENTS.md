@@ -1,5 +1,7 @@
 # Repository instructions
 
+Before operating the asc-mcp tools, read [docs/llm-guide.md](docs/llm-guide.md).
+
 <!-- non-code-verification -->
 ## Verification for non-code changes
 

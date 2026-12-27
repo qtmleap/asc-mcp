@@ -4,6 +4,8 @@ services:
     build:
       context: ${ASC_MCP_SOURCE_DIR:-.}
       dockerfile: Dockerfile
+      args:
+        ASC_MCP_GIT_COMMIT: ${ASC_MCP_GIT_COMMIT:-unknown}
     user: '${ASC_MCP_UID:-65532}:${ASC_MCP_GID:-65532}'
     command: ['serve-http', '--addr', '0.0.0.0:8080']
     env_file:

@@ -1,0 +1,381 @@
+[
+  {
+    "name": "get_app_store_version_build",
+    "description": "Read the related build selected for an App Store version.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "version_id": {
+          "type": "string",
+          "description": "The App Store version ID"
+        }
+      },
+      "required": [
+        "version_id"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "set_app_store_version_build",
+    "description": "Select an existing build for an App Store version. A 204 success is returned as status:success. Read get_app_store_version_build to verify the selection before retrying an uncertain write.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "version_id": {
+          "type": "string",
+          "description": "The App Store version ID"
+        },
+        "build_id": {
+          "type": "string",
+          "description": "The processed App Store eligible build ID; not the build number"
+        }
+      },
+      "required": [
+        "version_id",
+        "build_id"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "create_screenshot_set",
+    "description": "Create an App Store screenshot set for a version localization and display type. Use list_screenshot_sets first to avoid duplicates, then upload_app_screenshot for the image.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "localization_id": {
+          "type": "string",
+          "description": "The App Store version localization ID, not the version ID"
+        },
+        "screenshot_display_type": {
+          "type": "string",
+          "enum": [
+            "APP_IPHONE_67",
+            "APP_IPHONE_61",
+            "APP_IPHONE_65",
+            "APP_IPHONE_58",
+            "APP_IPHONE_55",
+            "APP_IPHONE_47",
+            "APP_IPHONE_40",
+            "APP_IPHONE_35",
+            "APP_IPAD_PRO_3GEN_129",
+            "APP_IPAD_PRO_3GEN_11",
+            "APP_IPAD_PRO_129",
+            "APP_IPAD_105",
+            "APP_IPAD_97",
+            "APP_DESKTOP",
+            "APP_WATCH_ULTRA",
+            "APP_WATCH_SERIES_10",
+            "APP_WATCH_SERIES_7",
+            "APP_WATCH_SERIES_4",
+            "APP_WATCH_SERIES_3",
+            "APP_APPLE_TV",
+            "APP_APPLE_VISION_PRO",
+            "IMESSAGE_APP_IPHONE_67",
+            "IMESSAGE_APP_IPHONE_61",
+            "IMESSAGE_APP_IPHONE_65",
+            "IMESSAGE_APP_IPHONE_58",
+            "IMESSAGE_APP_IPHONE_55",
+            "IMESSAGE_APP_IPHONE_47",
+            "IMESSAGE_APP_IPHONE_40",
+            "IMESSAGE_APP_IPAD_PRO_3GEN_129",
+            "IMESSAGE_APP_IPAD_PRO_3GEN_11",
+            "IMESSAGE_APP_IPAD_PRO_129",
+            "IMESSAGE_APP_IPAD_105",
+            "IMESSAGE_APP_IPAD_97"
+          ],
+          "description": "Apple ScreenshotDisplayType"
+        }
+      },
+      "required": [
+        "localization_id",
+        "screenshot_display_type"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "get_app_info",
+    "description": "Read one app info resource, including its state, age ratings and category relationships. Use include to return related resources (for example primaryCategory or ageRatingDeclaration) and fields to select attributes; fields keys are Apple resource types such as appInfos, ageRatingDeclarations, appInfoLocalizations and appCategories. Use get_app_infos to discover app info IDs.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "app_info_id": {
+          "type": "string",
+          "description": "The app info ID, from get_app_infos"
+        },
+        "include": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Related resources to include: app, ageRatingDeclaration, appInfoLocalizations, primaryCategory, primarySubcategoryOne, primarySubcategoryTwo, secondaryCategory, secondarySubcategoryOne, secondarySubcategoryTwo."
+        },
+        "fields": {
+          "type": "object",
+          "description": "Sparse fieldsets. Keys are Apple resource types (appInfos, apps, ageRatingDeclarations, appInfoLocalizations, appCategories); values are arrays of field names, e.g. {\"appInfos\": [\"primaryCategory\"]}."
+        }
+      },
+      "required": [
+        "app_info_id"
+      ]
+    },
+    "annotations": {
+      "title": "Get App Info",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "update_app_info_categories",
+    "description": "Set the primary and optionally the secondary category of an app info (PATCH relationships on /v1/appInfos). Category IDs come from list_app_categories. A secondary category is left unchanged when secondary_category_id is omitted. Read get_app_info with include=primaryCategory,secondaryCategory to verify.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "app_info_id": {
+          "type": "string",
+          "description": "The app info ID, from get_app_infos"
+        },
+        "primary_category_id": {
+          "type": "string",
+          "description": "The primary appCategories ID, e.g. PRODUCTIVITY"
+        },
+        "secondary_category_id": {
+          "type": "string",
+          "description": "Optional secondary appCategories ID"
+        }
+      },
+      "required": [
+        "app_info_id",
+        "primary_category_id"
+      ]
+    },
+    "annotations": {
+      "title": "Update App Info Categories",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "list_app_price_schedule_prices",
+    "description": "List the actual manual or automatic prices of an app price schedule, including the price point (customerPrice, proceeds) and territory when included. Use this to read back a schedule created by set_app_price_schedule, for example to confirm a zero customer price. Get the schedule ID from get_app_price_schedule.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "price_schedule_id": {
+          "type": "string",
+          "description": "The appPriceSchedules ID"
+        },
+        "price_type": {
+          "type": "string",
+          "enum": [
+            "MANUAL",
+            "AUTOMATIC"
+          ],
+          "description": "MANUAL lists explicitly set prices; AUTOMATIC lists prices derived from the base territory."
+        },
+        "cursor": {
+          "type": "string",
+          "description": "Opaque pagination cursor. Pass the URL surfaced as Next cursor in the previous response to fetch the next page."
+        },
+        "limit": {
+          "type": "integer",
+          "description": "Maximum number of prices to return (default 100, maximum 200)"
+        },
+        "include": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Related resources to include: appPricePoint, territory."
+        },
+        "fields": {
+          "type": "object",
+          "description": "Sparse fieldsets. Keys: appPrices, appPricePoints, territories; values are arrays of field names."
+        },
+        "filter": {
+          "type": "object",
+          "description": "Filters. Keys: startDate, endDate, territory; values are arrays of strings."
+        }
+      },
+      "required": [
+        "price_schedule_id",
+        "price_type"
+      ]
+    },
+    "annotations": {
+      "title": "List App Price Schedule Prices",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "set_app_content_rights",
+    "description": "Set the app content-rights declaration from the publisher's confirmed answer. Uses the public AppUpdateRequest schema; read get_app to verify.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "app_id": {
+          "type": "string"
+        },
+        "content_rights_declaration": {
+          "type": "string",
+          "enum": [
+            "DOES_NOT_USE_THIRD_PARTY_CONTENT",
+            "USES_THIRD_PARTY_CONTENT"
+          ]
+        }
+      },
+      "required": [
+        "app_id",
+        "content_rights_declaration"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "get_app_usage_report",
+    "description": "Read the app's App Sessions (Standard) analytics report from an EXISTING Apple analytics report request; it never creates requests. Returns one event date's rows (Date, App Version, Device, Platform Version and other standard dimensions with sessions and unique_devices), sessions_total, and request/report/instance/segment provenance. The newest processingDate instance replaces the whole event date. unique_devices_total is always null because devices are not additive. status is available, pending (no report request/reports/instances yet; action says what to do), no_data, unavailable (corrupt or over-limit data; never partial totals) or permission_denied. Data covers only opted-in users and Apple's privacy threshold; daily data completes within five days.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "app_id": {
+          "type": "string",
+          "description": "The App Store Connect app ID (also the App Apple Identifier)"
+        },
+        "report_date": {
+          "type": "string",
+          "description": "Event date YYYY-MM-DD, not in the future. WEEKLY needs a Monday, MONTHLY the first of a month. Defaults to the latest event date available."
+        },
+        "granularity": {
+          "type": "string",
+          "enum": [
+            "DAILY",
+            "WEEKLY",
+            "MONTHLY"
+          ],
+          "description": "Instance granularity; defaults to DAILY"
+        }
+      },
+      "required": [
+        "app_id"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "get_app_crash_report",
+    "description": "Read the app's App Crashes analytics report from an EXISTING Apple analytics report request; it never creates requests. Returns one event date's rows (Date, App Version, Device, Platform Version with crashes and unique_devices), crashes_total, and request/report/instance/segment provenance. The newest processingDate instance replaces the whole event date. unique_devices_total is always null because devices are not additive. status is available, pending (no report request/reports/instances yet; action says what to do), no_data, unavailable (corrupt or over-limit data; never partial totals) or permission_denied. Data covers only opted-in users and Apple's privacy threshold; daily data completes within five days.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "app_id": {
+          "type": "string",
+          "description": "The App Store Connect app ID (also the App Apple Identifier)"
+        },
+        "report_date": {
+          "type": "string",
+          "description": "Event date YYYY-MM-DD, not in the future. WEEKLY needs a Monday, MONTHLY the first of a month. Defaults to the latest event date available."
+        },
+        "granularity": {
+          "type": "string",
+          "enum": [
+            "DAILY",
+            "WEEKLY",
+            "MONTHLY"
+          ],
+          "description": "Instance granularity; defaults to DAILY"
+        }
+      },
+      "required": [
+        "app_id"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "add_builds_to_beta_group",
+    "description": "Additively link existing builds to a TestFlight beta group (POST; existing group membership is preserved). A 204 success is returned as status:success. Before retrying an uncertain write, read back with list_beta_groups (include builds) or list_builds filtered by betaGroups. Embedded include=builds is partial when the paging total exceeds the returned count; for negative checks use a focused list_builds betaGroups filter.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "beta_group_id": {
+          "type": "string",
+          "description": "The beta group ID"
+        },
+        "build_ids": {
+          "type": "array",
+          "items": { "type": "string" },
+          "minItems": 1,
+          "description": "Build resource IDs to add; not build numbers"
+        }
+      },
+      "required": ["beta_group_id", "build_ids"]
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "create_beta_build_notification",
+    "description": "Send the TestFlight build notification (POST /v1/buildBetaNotifications) for one build. This notifies all assigned, eligible TestFlight testers; it does not guarantee delivery or a particular testing state. The write is not idempotent and is never retried automatically on any error. If the outcome is uncertain (timeout, transport failure or unexpected response), reconcile with get_build or list_builds and the build's beta state before retrying.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "build_id": {
+          "type": "string",
+          "description": "The build resource ID; not a build number"
+        }
+      },
+      "required": ["build_id"]
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    }
+  }
+]

@@ -1,0 +1,82 @@
+[
+  {
+    "tool": "list_app_store_versions",
+    "reason": "Apple's GET /v1/apps/{id}/appStoreVersions accepts filter, fields, include and cursor; the Go handler ignored them. It has no sort parameter.",
+    "set": {
+      "/supports_cursor": true,
+      "/query_maps": ["filter", "fields"],
+      "/legacy_ignored": ["sort"],
+      "/request/fields/query/fields/include": {"op": "when", "name": "include", "condition": "nonempty", "value": {"op": "array", "items": [{"op": "join", "name": "include", "separator": ","}]}}
+    }
+  },
+  {
+    "tool": "list_perf_power_metrics",
+    "reason": "Apple's operation accepts only three filters; limit was always sent.",
+    "set": {"/supports_cursor": false},
+    "remove": ["/request/fields/query/fields/limit"]
+  },
+  {
+    "tool": "create_encryption_declaration",
+    "reason": "AppEncryptionDeclarationCreateRequest has no codeValue, exempt or usesEncryption, and requires the other booleans, so an explicit false must be sent.",
+    "set": {
+      "/request/fields/body/fields/data/fields/attributes/fields/availableOnFrenchStore": {"op": "arg", "name": "available_on_french_store"},
+      "/request/fields/body/fields/data/fields/attributes/fields/containsProprietaryCryptography": {"op": "arg", "name": "contains_proprietary_cryptography"},
+      "/request/fields/body/fields/data/fields/attributes/fields/containsThirdPartyCryptography": {"op": "arg", "name": "contains_third_party_cryptography"}
+    },
+    "remove": [
+      "/request/fields/body/fields/data/fields/attributes/fields/codeValue",
+      "/request/fields/body/fields/data/fields/attributes/fields/exempt",
+      "/request/fields/body/fields/data/fields/attributes/fields/usesEncryption"
+    ]
+  },
+  {
+    "tool": "update_age_rating_declaration",
+    "reason": "AgeRatingDeclarationUpdateRequest no longer has seventeenPlus.",
+    "remove": ["/request/fields/body/fields/data/fields/attributes/fields/seventeenPlus"]
+  },
+  {
+    "tool": "update_sandbox_tester",
+    "reason": "The attribute in SandboxTesterV2UpdateRequest is interruptPurchases, not interruptable.",
+    "set": {
+      "/request/fields/body/fields/data/fields/attributes/fields/interruptPurchases": {"op": "when", "name": "interruptable", "condition": "present", "value": {"op": "arg", "name": "interruptable"}}
+    },
+    "remove": ["/request/fields/body/fields/data/fields/attributes/fields/interruptable"]
+  },
+  {
+    "tool": "create_alternative_distribution_key",
+    "reason": "AlternativeDistributionKeyCreateRequest requires publicKey; the Go handler always sent an empty string.",
+    "set": {
+      "/request/fields/body/fields/data/fields/attributes/fields/publicKey": {"op": "arg", "name": "public_key"}
+    }
+  },
+  {
+    "tool": "create_promoted_purchase",
+    "reason": "PromotedPurchaseCreateRequest accepts either an in-app purchase or a subscription.",
+    "set": {
+      "/request/fields/body/fields/data/fields/relationships/fields/inAppPurchaseV2": {"op": "when", "name": "in_app_purchase_id", "condition": "nonempty", "value": {"op": "object", "fields": {"data": {"op": "object", "fields": {"id": {"op": "arg", "name": "in_app_purchase_id"}, "type": {"op": "literal", "value": "inAppPurchases"}}}}}},
+      "/request/fields/body/fields/data/fields/relationships/fields/subscription": {"op": "when", "name": "subscription_id", "condition": "nonempty", "value": {"op": "object", "fields": {"data": {"op": "object", "fields": {"id": {"op": "arg", "name": "subscription_id"}, "type": {"op": "literal", "value": "subscriptions"}}}}}}
+    }
+  },
+  {
+    "tool": "create_win_back_offer",
+    "reason": "WinBackOfferCreateRequest requires startDate and both eligibility fields; the Go handler sent neither the date nor the time range and fixed the paid duration to 0.",
+    "set": {
+      "/request/fields/body/fields/data/fields/attributes/fields/customerEligibilityPaidSubscriptionDurationInMonths": {"op": "arg", "name": "customer_eligibility_paid_subscription_duration_in_months"},
+      "/request/fields/body/fields/data/fields/attributes/fields/customerEligibilityTimeSinceLastSubscribedInMonths": {"op": "arg", "name": "customer_eligibility_time_since_last_subscribed_in_months"},
+      "/request/fields/body/fields/data/fields/attributes/fields/customerEligibilityWaitBetweenOffersInMonths": {"op": "arg", "name": "customer_eligibility_wait_between_offers_in_months"},
+      "/request/fields/body/fields/data/fields/attributes/fields/startDate": {"op": "arg", "name": "start_date"},
+      "/request/fields/body/fields/data/fields/attributes/fields/endDate": {"op": "when", "name": "end_date", "condition": "nonempty", "value": {"op": "arg", "name": "end_date"}},
+      "/request/fields/body/fields/data/fields/attributes/fields/targetSubscriptionPlanType": {"op": "when", "name": "target_subscription_plan_type", "condition": "nonempty", "value": {"op": "arg", "name": "target_subscription_plan_type"}}
+    }
+  },
+  {
+    "tool": "create_in_app_purchase",
+    "reason": "An explicit false was silently dropped.",
+    "remove": ["/request/fields/body/fields/data/fields/attributes/fields/familySharable/value/omit_false"]
+  },
+  {
+    "tool": "create_user_invitation",
+    "reason": "The default is true, so silently dropping an explicit false hid that access was not restricted.",
+    "remove": ["/request/fields/body/fields/data/fields/attributes/fields/allAppsVisible/omit_false"]
+  }
+]

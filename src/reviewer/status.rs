@@ -76,10 +76,10 @@ pub(super) fn tools() -> Vec<Value> {
         .collect()
 }
 
-fn digits(id: &str) -> bool {
+pub(super) fn digits(id: &str) -> bool {
     !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit())
 }
-fn text<'a>(v: &'a Value, pointer: &str) -> &'a Value {
+pub(super) fn text<'a>(v: &'a Value, pointer: &str) -> &'a Value {
     v.pointer(pointer).unwrap_or(&Value::Null)
 }
 fn project_version(v: &Value) -> Result<Value> {
@@ -122,7 +122,7 @@ fn current_state(version: &Value) -> Option<&str> {
 }
 // Known non-rejection states from Apple's AppVersionState/AppStoreVersionState.
 // New values remain unclassified until their meaning has been verified.
-fn known_non_rejected_state(state: &str) -> bool {
+pub(super) fn known_non_rejected_state(state: &str) -> bool {
     matches!(
         state,
         "ACCEPTED"
@@ -207,10 +207,10 @@ fn classify(error: &str) -> &'static str {
         "unreachable"
     }
 }
-fn authentication_error(error: &anyhow::Error) -> bool {
+pub(super) fn authentication_error(error: &anyhow::Error) -> bool {
     matches!(classify(&error.to_string()), "missing" | "rejected")
 }
-fn find_included<'a>(response: &'a Value, reference: &Value) -> Option<&'a Value> {
+pub(super) fn find_included<'a>(response: &'a Value, reference: &Value) -> Option<&'a Value> {
     let id = reference.get("id")?;
     response["included"].as_array()?.iter().find(|i| {
         &i["id"] == id && (reference.get("type").is_none() || i["type"] == reference["type"])
@@ -251,7 +251,11 @@ impl Reviewer {
         }
     }
 
-    async fn within<T>(&self, limit: Duration, work: impl Future<Output = Result<T>>) -> Result<T> {
+    pub(super) async fn within<T>(
+        &self,
+        limit: Duration,
+        work: impl Future<Output = Result<T>>,
+    ) -> Result<T> {
         tokio::time::timeout(limit, work)
             .await
             .map_err(|_| anyhow::anyhow!("reviewer_item_timeout: Apple did not respond in time"))?
@@ -292,7 +296,7 @@ impl Reviewer {
         })
     }
 
-    async fn list_apps(&self) -> Result<Vec<Value>> {
+    pub(super) async fn list_apps(&self) -> Result<Vec<Value>> {
         let apps = self.pages("/iris/v1/apps", &[("limit", "200")]).await?;
         apps["data"]
             .as_array()
@@ -525,7 +529,7 @@ impl Reviewer {
         Ok((out, reasons))
     }
 
-    async fn rejection_details(&self, id: &str) -> Result<Value> {
+    pub(super) async fn rejection_details(&self, id: &str) -> Result<Value> {
         let (versions, submissions) = self.fetch_app(id).await?;
         let (mut rejected_out, mut reasons) = (Vec::new(), Vec::<String>::new());
         let (mut historical, mut unclassified) = (Vec::new(), Vec::new());

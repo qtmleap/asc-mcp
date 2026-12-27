@@ -23,6 +23,7 @@ pub(crate) mod fs_safe {
     }
 }
 mod groups;
+mod memory_limit;
 mod shared;
 mod state;
 pub(crate) use cookies::PortalCookie;
@@ -69,6 +70,7 @@ pub struct DeveloperPortal {
     root: PathBuf,
     source: PathBuf,
     endpoint: Url,
+    memory_limit: Option<memory_limit::Target>,
     #[cfg(test)]
     fail_receipt: std::sync::Arc<std::sync::atomic::AtomicUsize>,
 }
@@ -112,7 +114,11 @@ impl DeveloperPortal {
         match std::env::var("ASC_DEVELOPER_APP_GROUPS_ENABLED") {
             Err(std::env::VarError::NotPresent) => Ok(None),
             Ok(value) if value == "false" => Ok(None),
-            Ok(value) if value == "true" => Self::new_default().map(Some),
+            Ok(value) if value == "true" => {
+                let mut portal = Self::new_default()?;
+                portal.memory_limit = memory_limit::target_from_env()?;
+                Ok(Some(portal))
+            }
             _ => bail!("developer_configuration_invalid"),
         }
     }
@@ -151,6 +157,7 @@ impl DeveloperPortal {
             endpoint,
             root,
             source,
+            memory_limit: None,
             #[cfg(test)]
             fail_receipt: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
         })
@@ -439,7 +446,7 @@ impl DeveloperPortal {
         descriptors.into_iter().map(|(name,properties,required,read,destructive)| json!({"name":name,
             "description":if name == "repair_app_group_association" { "Explicit operator-confirmed single-attempt association repair using existing authentication. Requires an original unknown association UUID, an exactly unchanged original baseline and identical complete desired set. Preserves the original receipt and ordinary write block. A new stored dry-run plan and fresh confirmation are required; never automatically execute or repeat a repair. Repair-aware rollback binaries are required after preparation." } else { "Experimental undocumented Developer Portal operation. Reuses eligible credentials from the configured reviewer when no dedicated Developer session exists; live Developer access and explicit Team verification remain required. Writes default to a stored dry-run plan; execute only after explicit operator approval. Unknown delivery must never be retried." },
             "inputSchema":{"type":"object","properties":properties,"required":required,"additionalProperties":false},
-            "annotations":{"readOnlyHint":read,"destructiveHint":destructive,"idempotentHint":read,"openWorldHint":true}})).collect()
+            "annotations":{"readOnlyHint":read,"destructiveHint":destructive,"idempotentHint":read,"openWorldHint":true}})).chain(self.memory_limit.as_ref().map(memory_limit::Target::tool)).collect()
     }
 
     pub async fn call(&self, name: &str, args: &Value) -> Result<Value> {
@@ -466,6 +473,9 @@ impl DeveloperPortal {
         args: &Value,
         reviewer: Option<&crate::reviewer::Reviewer>,
     ) -> Result<Value> {
+        if name == memory_limit::NAME {
+            return self.enable_memory_limit(args, reviewer).await;
+        }
         let started = std::time::Instant::now();
         let write = match name {
             "create_app_group" => Some(groups::write_args(args, groups::Kind::Create)?),
