@@ -799,7 +799,11 @@ impl Totals {
             .zip(1_usize..)
             .map(|(n, star)| n * star)
             .sum();
-        (total > 0).then(|| sum as f64 / total as f64)
+        if total > 0 {
+            Some(sum as f64 / total as f64)
+        } else {
+            None
+        }
     }
 
     fn distribution(&self) -> RatingDistribution {
