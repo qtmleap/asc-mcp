@@ -1,9 +1,9 @@
 # Manual App Store release
 
-`release_app_store_version` publishes an approved iOS version whose release option
-is `MANUAL` and whose state is `PENDING_DEVELOPER_RELEASE`. Changing a version's
-`release_type` configures its release option; it does not publish a version that
-is already waiting for the developer.
+`release_app_store_version` publishes an approved iOS, macOS, tvOS or visionOS version
+whose release option is `MANUAL` and whose state is `PENDING_DEVELOPER_RELEASE`.
+Changing a version's `release_type` configures its release option; it does not
+publish a version that is already waiting for the developer.
 
 The tool uses Apple's [manual release endpoint](https://developer.apple.com/documentation/appstoreconnectapi/post-v1-appstoreversionreleaserequests)
 and the bundled `AppStoreVersionReleaseRequestCreateRequest` schema. Apple says
@@ -28,7 +28,8 @@ First call with the target's opaque IDs and expected version string:
 ```
 
 `dry_run` defaults to `true`. The preview only reads Apple's API and saves a local
-receipt. It verifies the returned version ID, iOS platform, manual release option,
+receipt. It verifies the returned version ID, a known platform (`IOS`, `MAC_OS`,
+`TV_OS` or `VISION_OS`), manual release option,
 app relationship, attached build ID and version string. The version must be
 pending developer release. Missing or inconsistent data stops the operation.
 

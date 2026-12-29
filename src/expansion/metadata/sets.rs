@@ -42,6 +42,10 @@ const WATCHES: &[&str] = &[
     "WATCH_SERIES_3",
 ];
 
+/// Screenshot types that Apple accepts but does not document yet. They have no
+/// confirmed preview or iMessage counterpart here.
+const UNDOCUMENTED: &[&str] = &["APP_IPHONE_DUO"];
+
 /// Preview types are bare device names; screenshot types add `APP_`, watches
 /// and iMessage variants.
 fn valid_type(kind: &str, value: &str) -> bool {
@@ -53,9 +57,10 @@ fn valid_type(kind: &str, value: &str) -> bool {
             && (device.starts_with("IPHONE") || device.starts_with("IPAD"))
             && DEVICES.contains(&device);
     }
-    value
-        .strip_prefix("APP_")
-        .is_some_and(|device| DEVICES.contains(&device) || WATCHES.contains(&device))
+    UNDOCUMENTED.contains(&value)
+        || value
+            .strip_prefix("APP_")
+            .is_some_and(|device| DEVICES.contains(&device) || WATCHES.contains(&device))
 }
 pub fn handles(name: &str) -> bool {
     [LIST, CREATE].contains(&name)
@@ -136,4 +141,17 @@ pub async fn call(client: &ApiClient, name: &str, args: &Value) -> Result<Value>
         "relationships":{*relation:{"data":owner}}
     }});
     engine::write(client, "POST", &format!("/v1/{sets}"), Some(body)).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::valid_type;
+
+    #[test]
+    fn iphone_duo_is_a_screenshot_type_only() {
+        assert!(valid_type("screenshot", "APP_IPHONE_DUO"));
+        assert!(valid_type("screenshot", "APP_IPHONE_67"));
+        assert!(!valid_type("screenshot", "IPHONE_DUO"));
+        assert!(!valid_type("preview", "APP_IPHONE_DUO"));
+    }
 }

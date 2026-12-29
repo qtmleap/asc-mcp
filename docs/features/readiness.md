@@ -49,8 +49,9 @@ API error.
 | `open_submission` | No submission already in review, being cancelled or unresolved; a draft must not hold another version | review submission tools |
 
 Required screenshot types: iOS needs 6.9"/6.5" iPhone (`APP_IPHONE_67` or `APP_IPHONE_65`), and as applicable
-13"/12.9" iPad and Apple Watch; macOS, tvOS and visionOS need their own type. Other locales fall back to the
-primary locale, so only upload state and count are checked there.
+13"/12.9" iPad and Apple Watch; macOS, tvOS and visionOS need their own type. iPhone Duo
+(`APP_IPHONE_DUO`) is optional and does not replace the 6.9"/6.5" set, but its uploads are checked. Other
+locales fall back to the primary locale, so only upload state and count are checked there.
 
 Price: every manual price must be readable, with valid dates; otherwise the check is `unknown`. A
 schedule whose prices are all expired or in the future fails. When the only price in effect ends today, the check

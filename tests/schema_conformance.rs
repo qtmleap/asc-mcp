@@ -34,6 +34,10 @@ const ONE_OF: &[(&str, &[&str])] = &[
 ];
 /// Attributes that Apple published after the bundled document (4.6.1).
 const NEWER: &[&str] = &["datingAndRelationships", "sharedLocation"];
+/// Exact problems for values in `enum_extra` of `src/catalog/overrides.json`:
+/// Apple accepts them but does not list them.
+const UNLISTED: &[&str] =
+    &[r#"$.data.attributes.screenshotDisplayType="APP_IPHONE_DUO" is not in the enum"#];
 
 fn choice(name: &str) -> &'static [&'static str] {
     ONE_OF
@@ -73,6 +77,7 @@ fn problems(spec: &Spec, request: &ApiRequest) -> Vec<String> {
         errors.extend(spec.check_body(operation, body));
     }
     errors.retain(|error| !NEWER.iter().any(|name| error.contains(name)));
+    errors.retain(|error| !UNLISTED.contains(&error.as_str()));
     errors
 }
 

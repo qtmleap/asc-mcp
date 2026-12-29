@@ -11,7 +11,12 @@ under `## [Unreleased]` until a release is cut.
 
 ## [Unreleased]
 
+### Added
+- `create_screenshot_set`, the `list_screenshot_sets` filter and `create_merchandising_asset_set` accept
+  `APP_IPHONE_DUO`. Readiness treats iPhone Duo screenshots as optional.
+
 ### Changed
+- `release_app_store_version` releases macOS, tvOS and visionOS versions as well as iOS.
 - Compose waits up to 30 seconds for macOS host session renewal by default; set
   `ASC_REVIEW_RENEWAL_WAIT_SECS=0` to disable it, for example without the host agent.
 

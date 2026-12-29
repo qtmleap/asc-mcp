@@ -21,7 +21,7 @@ pub fn tool() -> Value {
     json!({
         "name": NAME,
         "title": "Release manually held App Store version",
-        "description": "Two-step release of one iOS App Store version in PENDING_DEVELOPER_RELEASE with manual release. Call with dry_run=true (default) to validate the exact target and obtain a single-use confirmation_token valid for 15 minutes, then call with dry_run=false and that token. At most one release request is ever sent per version; any unknown outcome blocks automatic retry. A release cannot be cancelled and human approval is not attested by this tool.",
+        "description": "Two-step release of one iOS, macOS, tvOS or visionOS App Store version in PENDING_DEVELOPER_RELEASE with manual release. Call with dry_run=true (default) to validate the exact target and obtain a single-use confirmation_token valid for 15 minutes, then call with dry_run=false and that token. At most one release request is ever sent per version; any unknown outcome blocks automatic retry. A release cannot be cancelled and human approval is not attested by this tool.",
         "inputSchema": {
             "type": "object",
             "properties": {

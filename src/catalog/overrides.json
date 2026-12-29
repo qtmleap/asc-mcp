@@ -151,6 +151,14 @@
     "reason": "The report handler builds this query, so the generator cannot see the mapping.",
     "enum_from": {"report_type": "/v1/financeReports?filter[reportType]"}
   },
+  "create_screenshot_set": {
+    "reason": "The live API accepts APP_IPHONE_DUO, which Apple's ScreenshotDisplayType documentation does not list yet (checked 2026-12-29).",
+    "enum_extra": {"screenshot_display_type": ["APP_IPHONE_DUO"]}
+  },
+  "list_screenshot_sets": {
+    "reason": "The live API accepts APP_IPHONE_DUO, which Apple's ScreenshotDisplayType documentation does not list yet (checked 2026-12-29).",
+    "enum_extra": {"filter.screenshotDisplayType": ["APP_IPHONE_DUO"]}
+  },
   "update_win_back_offer": {
     "reason": "The description named a value that Apple does not have.",
     "properties": {"promotion_intent": {"description": "Promotion intent"}}
