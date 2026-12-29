@@ -1,9 +1,12 @@
 //! `ASC_NOTIFY_*` settings, validated fail-closed. Errors never echo a value,
 //! because any of them may hold a pasted webhook URL.
-use super::model::{DestinationKind, EventFilter, EventKind, Locale};
+use super::{
+    model::{DestinationKind, EventFilter, EventKind, Locale, NotifyEvent},
+    rules::{CONFIG_PATH, StatusRules},
+};
 use anyhow::{Context, Result, bail};
 use sha2::{Digest, Sha256};
-use std::{collections::BTreeSet, fmt, time::Duration};
+use std::{collections::BTreeSet, fmt, path::Path, time::Duration};
 
 const SLACK_URL: &str = "ASC_NOTIFY_SLACK_WEBHOOK_URL";
 const DISCORD_URL: &str = "ASC_NOTIFY_DISCORD_WEBHOOK_URL";
@@ -66,6 +69,8 @@ pub struct NotifyConfig {
     pub app_ids: Vec<String>,
     pub locale: Locale,
     pub events: EventFilter,
+    /// Status filters from the optional `ASC_NOTIFY_CONFIG_PATH` file.
+    pub status_rules: StatusRules,
     pub include_message_body: bool,
     pub poll_interval: Duration,
 }
@@ -107,9 +112,17 @@ impl NotifyConfig {
             app_ids: scope_app_ids(parse_app_ids(get(APP_IDS))?, raw(ALLOWLIST))?,
             locale: parse_locale(get(LOCALE))?,
             events: parse_events(get(EVENTS), get(CUSTOM_EVENTS))?,
+            status_rules: load_status_rules(get(CONFIG_PATH))?,
             include_message_body: parse_include_body(get(INCLUDE_BODY))?,
             poll_interval: parse_poll_interval(get(POLL_INTERVAL))?,
         }))
+    }
+
+    /// A status rule for the event's domain replaces the event selection.
+    pub fn allows_event(&self, bundle_id: Option<&str>, event: &NotifyEvent) -> bool {
+        self.status_rules
+            .allows_event(bundle_id, event)
+            .unwrap_or_else(|| self.events.allows(event.kind()))
     }
 
     pub fn destination(&self, hash: &str) -> Option<&Destination> {
@@ -248,6 +261,13 @@ fn parse_events(mode: Option<String>, custom: Option<String>) -> Result<EventFil
         }
         _ => bail!("{EVENTS} must be important, all or custom"),
     }
+}
+
+fn load_status_rules(path: Option<String>) -> Result<StatusRules> {
+    path.map_or_else(
+        || Ok(StatusRules::default()),
+        |path| StatusRules::load(Path::new(&path)),
+    )
 }
 
 fn parse_include_body(value: Option<String>) -> Result<bool> {

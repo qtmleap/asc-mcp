@@ -1,6 +1,7 @@
 use super::*;
 use crate::notify::{
     model::{DestinationKind, EventFilter, EventKind, Locale, NotifyEvent},
+    rules::StatusRules,
     state::OutboxItem,
 };
 use httpmock::prelude::*;
@@ -14,6 +15,7 @@ fn config(destinations: Vec<Destination>) -> NotifyConfig {
         app_ids: Vec::new(),
         locale: Locale::En,
         events: EventFilter::important(),
+        status_rules: StatusRules::default(),
         include_message_body: false,
         poll_interval: Duration::from_secs(300),
     }
@@ -317,6 +319,32 @@ async fn stale_destinations_apps_events_and_old_items_are_pruned() {
     assert_eq!(result, stats(0, 0, 4));
     assert_eq!(fixture.ids(), ["global", "kept"]);
     assert_eq!(fixture.persisted().outbox.len(), 2);
+}
+
+#[tokio::test]
+async fn queued_statuses_are_pruned_by_the_current_rules_before_any_post() {
+    let server = MockServer::start_async().await;
+    server.mock_async(|_, then| drop(then.status(200))).await;
+    let legacy_expiry = r#"{"type":"build_processing","kind":"build_activity","build_id":"b",
+        "build_version":"1","to_state":"VALID","expired":true}"#;
+    for (baseline, stored, ruled, statuses, sent) in [
+        (None, None, "a.b", "['*']", 0),
+        (Some("a.b"), None, "a.b", "['*']", 1),
+        (Some("a.b"), None, "a.b", "[VALID]", 0),
+        (None, Some("a.b"), "a.b", "[EXPIRED]", 1),
+        (Some("a.b"), Some("old"), "old", "['*']", 0),
+    ] {
+        let mut fixture = Fixture::new(vec![item("queued", &slack(&server))]);
+        fixture.state.outbox[0].bundle_id = stored.map(str::to_owned);
+        fixture.state.outbox[0].events = vec![serde_json::from_str(legacy_expiry).unwrap()];
+        let app = fixture.state.apps.entry("1".into()).or_default();
+        app.bundle_id = baseline.map(str::to_owned);
+        let mut config = config(vec![slack(&server)]);
+        let yaml = format!("apps: {{{ruled}: {{testflight: {{statuses: {statuses}}}}}}}");
+        config.status_rules = StatusRules::parse_yaml(yaml.as_bytes()).unwrap();
+        assert_eq!(fixture.drain(&config, NOW).await, stats(sent, 0, 1 - sent));
+        assert!(fixture.persisted().outbox.is_empty());
+    }
 }
 
 #[tokio::test]

@@ -14,6 +14,8 @@ under `## [Unreleased]` until a release is cut.
 ### Changed
 - Compose waits up to 30 seconds for macOS host session renewal by default; set
   `ASC_REVIEW_RENEWAL_WAIT_SECS=0` to disable it, for example without the host agent.
+- TestFlight build expiry notifications are off by default, including with `ASC_NOTIFY_EVENTS=all`.
+  Opt in with the `build_expired` custom event or an `EXPIRED` status filter.
 
 ### Fixed
 - `upload_build` and other `file_path` tools accept local paths with the Docker setup. `script/docker/mcp.sh` copies the
@@ -35,6 +37,8 @@ under `## [Unreleased]` until a release is cut.
 ### Added
 - Optional [Slack and Discord notifications](docs/notifications.md) for App Store and TestFlight
   status changes, Apple reviewer messages and sign-in issues when running `serve-http`.
+- Optional `notifications.yaml` status filters, global and per app, loaded from
+  `ASC_NOTIFY_CONFIG_PATH`; see `config/notifications.sample.yaml`.
 - `get_app_info`, `update_app_info_categories` and `list_app_price_schedule_prices` public API tools; `list_app_store_review_attachments` accepts `review_detail_id`; `update_age_rating_declaration` forwards Apple's newer typed fields.
 - Build selection/read-back and screenshot-set creation tools for App Store
   submission preparation, backed by Apple's public API.

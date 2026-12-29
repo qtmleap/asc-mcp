@@ -188,12 +188,13 @@ impl WebhookSender {
 }
 
 /// Forgets expired rate limits, then applies the current destinations, app
-/// filter, event filter, disclosure setting and retry limits. Returns whether
+/// filter, event and status filters, disclosure setting and retry limits. Returns whether
 /// the state changed.
 fn prune(state: &mut NotifyState, config: &NotifyConfig, now: i64, stats: &mut DrainStats) -> bool {
     let limits = state.rate_limited_until.len();
     state.rate_limited_until.retain(|_, until| *until > now);
     let mut changed = state.rate_limited_until.len() != limits;
+    let apps = &state.apps;
     state.outbox.retain_mut(|item| {
         let destination_current = config
             .destination(&item.dest_hash)
@@ -207,8 +208,13 @@ fn prune(state: &mut NotifyState, config: &NotifyConfig, now: i64, stats: &mut D
             && now.saturating_sub(item.created_at) < MAX_OUTBOX_TTL_SECS;
 
         let before = item.events.len();
+        // The baseline goes first, as in `diff`, so queued and new events follow the same rule.
+        let app = item.app_id.as_ref().and_then(|id| apps.get(id));
+        let bundle_id = app
+            .and_then(|app| app.bundle_id.as_deref())
+            .or(item.bundle_id.as_deref());
         item.events
-            .retain(|event| config.events.allows(event.kind()));
+            .retain(|event| config.allows_event(bundle_id, event));
         changed |= item.events.len() != before;
         if !config.include_message_body {
             for event in &mut item.events {

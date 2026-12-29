@@ -5,11 +5,11 @@ use crate::notify::{
 };
 use std::collections::BTreeSet;
 
-/// `review_allowed` tells whether `BetaReview` events pass the configured filter.
+/// `review_allowed` tells whether a `BetaReview` event passes the configured filters.
 pub(super) fn diff_builds(
     baseline: &mut Option<BuildDomainState>,
     live: &[BuildSnap],
-    review_allowed: bool,
+    review_allowed: impl Fn(&NotifyEvent) -> bool,
     events: &mut Vec<NotifyEvent>,
 ) {
     let initial = baseline.is_none();
@@ -32,7 +32,7 @@ pub(super) fn diff_builds(
         // arrival still reports its later transitions.
         let historical = known.is_none() && uploaded.is_some() && uploaded <= watermark;
         if !initial && !historical {
-            build_events(&next, known, review_allowed, events);
+            build_events(&next, known, &review_allowed, events);
         }
         domain.items.insert(next.id.clone(), next);
     }
@@ -64,7 +64,7 @@ fn merge_build(live: &BuildSnap, known: Option<&BuildSnap>) -> BuildSnap {
 fn build_events(
     build: &BuildSnap,
     known: Option<&BuildSnap>,
-    review_allowed: bool,
+    review_allowed: &impl Fn(&NotifyEvent) -> bool,
     events: &mut Vec<NotifyEvent>,
 ) {
     let from_state = known.map(|k| k.processing_state.clone());
@@ -88,7 +88,7 @@ fn build_events(
     }
     // Expiry is its own event, so `expired` never hides a processing result.
     if build.expired && !known.is_some_and(|k| k.expired) {
-        events.push(processing(EventKind::BuildActivity, from_state, true));
+        events.push(processing(EventKind::BuildExpired, from_state, true));
     }
 
     let mut reported_review = None;
@@ -96,15 +96,16 @@ fn build_events(
     if let Some(to_state) = &build.beta_review_state
         && from_state.as_ref() != Some(to_state)
     {
-        reported_review = review_allowed.then_some(to_state.as_str());
-        events.push(NotifyEvent::BetaReview {
+        let event = NotifyEvent::BetaReview {
             build_id: build.id.clone(),
             build_version: build.version.clone(),
             marketing_version: build.marketing_version.clone(),
             platform: build.platform.clone(),
             from_state,
             to_state: to_state.clone(),
-        });
+        };
+        reported_review = review_allowed(&event).then_some(to_state.as_str());
+        events.push(event);
     }
 
     for (audience, to_state, from_state) in [

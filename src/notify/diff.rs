@@ -9,6 +9,7 @@ use super::{
         ReviewerAuthOutcome, ReviewerMessageSnap, SubmissionSnap, VersionSnap,
         html_to_plain_excerpt,
     },
+    rules::StatusDomain,
     state::{AppState, MessageBaselineEntry, NotifyState, OutboxItem, ReviewerAuthState},
 };
 use sha2::{Digest, Sha256};
@@ -29,7 +30,7 @@ pub struct DiffSummary {
 }
 
 /// Updates baselines (silently on a domain's first complete read) and the auth latch, then queues
-/// one item per destination and app for the events `config.events` allows.
+/// one item per destination and app for the events `config` allows.
 pub fn apply_poll(
     state: &mut NotifyState,
     poll: &PollBundle,
@@ -142,7 +143,8 @@ fn diff_app(app: &mut AppState, reads: &AppReads<'_>, config: &NotifyConfig) -> 
         diff_domain(&mut app.submissions, live, id, &mut events, diff_submission);
     }
     if let Some(live) = reads.builds {
-        let review_allowed = config.events.allows(EventKind::BetaReview);
+        let bundle_id = app.bundle_id.as_deref();
+        let review_allowed = |event: &NotifyEvent| config.allows_event(bundle_id, event);
         builds::diff_builds(&mut app.builds, live, review_allowed, &mut events);
     }
     if let Some(live) = reads.messages {
@@ -213,7 +215,9 @@ fn diff_version(
         version_string: or_known(&live.version_string, known.map(|k| &k.version_string)),
         state: live.state.clone(),
     };
-    let changed = known.is_none_or(|k| k.state != next.state);
+    // The two sources can name one state differently; switching names is not a move.
+    let domain = StatusDomain::AppStore;
+    let changed = known.is_none_or(|k| domain.canonical(&k.state) != domain.canonical(&next.state));
     let event = changed.then(|| NotifyEvent::AppStoreVersion {
         kind: version_kind(&next.state),
         version_id: next.id.clone(),
@@ -351,7 +355,10 @@ fn enqueue(
     mut events: Vec<NotifyEvent>,
     now: i64,
 ) -> usize {
-    events.retain(|event| config.events.allows(event.kind()));
+    let app = app_id.as_ref().and_then(|id| state.apps.get(id));
+    let app_name = app.and_then(|app| app.name.clone());
+    let bundle_id = app.and_then(|app| app.bundle_id.clone());
+    events.retain(|event| config.allows_event(bundle_id.as_deref(), event));
     if events.is_empty() {
         return 0;
     }
@@ -359,9 +366,6 @@ fn enqueue(
         events.sort_by_key(|event| !event.kind().is_important());
         events.truncate(MAX_EVENTS_PER_ITEM);
     }
-    let app = app_id.as_ref().and_then(|id| state.apps.get(id));
-    let app_name = app.and_then(|app| app.name.clone());
-    let bundle_id = app.and_then(|app| app.bundle_id.clone());
     for destination in &config.destinations {
         state.outbox.push(OutboxItem {
             delivery_id: uuid::Uuid::new_v4().to_string(),
@@ -382,6 +386,9 @@ fn enqueue(
 #[cfg(test)]
 #[path = "diff_build_tests.rs"]
 mod build_tests;
+#[cfg(test)]
+#[path = "diff_rules_tests.rs"]
+mod rules_tests;
 #[cfg(test)]
 #[path = "diff_tests.rs"]
 mod tests;

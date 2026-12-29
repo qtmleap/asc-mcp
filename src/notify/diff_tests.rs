@@ -14,6 +14,7 @@ pub(super) fn config(events: EventFilter) -> NotifyConfig {
         app_ids: Vec::new(),
         locale: Locale::En,
         events,
+        status_rules: Default::default(),
         include_message_body: false,
         poll_interval: Duration::from_secs(300),
     }
@@ -49,7 +50,7 @@ fn version(id: &str, state: &str) -> VersionSnap {
     }
 }
 
-fn versions(items: &[(&str, &str)]) -> PollBundle {
+pub(super) fn versions(items: &[(&str, &str)]) -> PollBundle {
     let versions = items.iter().map(|(id, state)| version(id, state)).collect();
     let app = ApiAppPoll {
         versions: Some(versions),
@@ -58,7 +59,7 @@ fn versions(items: &[(&str, &str)]) -> PollBundle {
     api("1", app)
 }
 
-fn submissions(items: &[(&str, &str)]) -> PollBundle {
+pub(super) fn submissions(items: &[(&str, &str)]) -> PollBundle {
     let submissions = items.iter().map(|(id, state)| SubmissionSnap {
         id: (*id).into(),
         platform: None,
@@ -106,7 +107,7 @@ fn needs_user(generation: &str) -> PollBundle {
 }
 
 /// `(from, to, kind)` of version and submission events.
-fn moves(events: &[NotifyEvent]) -> Vec<(Option<&str>, &str, EventKind)> {
+pub(super) fn moves(events: &[NotifyEvent]) -> Vec<(Option<&str>, &str, EventKind)> {
     events
         .iter()
         .map(|event| match event {
@@ -136,8 +137,7 @@ fn first_complete_read_is_silent_and_an_identical_poll_is_clean() {
     assert!(first.dirty);
     assert_eq!(first.enqueued, 0);
     let second = apply_poll(&mut state, &poll, &all, 2);
-    assert!(!second.dirty);
-    assert_eq!(second.enqueued, 0);
+    assert!(!second.dirty && second.enqueued == 0);
 }
 
 #[test]

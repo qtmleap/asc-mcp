@@ -43,8 +43,10 @@ pub enum EventKind {
     ReviewerMessage,
     /// Processing finished, failed, or reached an unknown state.
     BuildProcessed,
-    /// Upload still processing, or build expired.
+    /// Upload still processing.
     BuildActivity,
+    /// Build expired. Only sent when a custom selection or a status rule names it.
+    BuildExpired,
     /// External TestFlight review state change.
     BetaReview,
     /// TestFlight availability change for internal or external testers.
@@ -53,7 +55,8 @@ pub enum EventKind {
     ReviewerAuthRequired,
 }
 impl EventKind {
-    const ALL: [Self; 10] = [
+    /// Every kind that can be named, including those outside the `all` preset.
+    const ALL: [Self; 11] = [
         Self::AppStoreVersion,
         Self::AppStoreVersionMinor,
         Self::ReviewSubmissionIssue,
@@ -61,6 +64,7 @@ impl EventKind {
         Self::ReviewerMessage,
         Self::BuildProcessed,
         Self::BuildActivity,
+        Self::BuildExpired,
         Self::BetaReview,
         Self::BetaDistribution,
         Self::ReviewerAuthRequired,
@@ -79,6 +83,7 @@ impl EventKind {
             Self::ReviewerMessage => "reviewer_message",
             Self::BuildProcessed => "build_processed",
             Self::BuildActivity => "build_activity",
+            Self::BuildExpired => "build_expired",
             Self::BetaReview => "beta_review",
             Self::BetaDistribution => "beta_distribution",
             Self::ReviewerAuthRequired => "reviewer_auth_required",
@@ -88,7 +93,10 @@ impl EventKind {
     pub fn is_important(self) -> bool {
         !matches!(
             self,
-            Self::AppStoreVersionMinor | Self::ReviewSubmission | Self::BuildActivity
+            Self::AppStoreVersionMinor
+                | Self::ReviewSubmission
+                | Self::BuildActivity
+                | Self::BuildExpired
         )
     }
 }
@@ -105,8 +113,14 @@ impl EventFilter {
         )
     }
 
+    /// Every kind except build expiry, which has to be opted into by name.
     pub fn all() -> Self {
-        Self(EventKind::ALL.into())
+        Self(
+            EventKind::ALL
+                .into_iter()
+                .filter(|kind| *kind != EventKind::BuildExpired)
+                .collect(),
+        )
     }
 
     pub fn allows(&self, kind: EventKind) -> bool {
@@ -253,6 +267,8 @@ pub enum NotifyEvent {
 impl NotifyEvent {
     pub fn kind(&self) -> EventKind {
         match self {
+            // Events queued by older versions store expiry as `build_activity`.
+            Self::BuildProcessing { expired: true, .. } => EventKind::BuildExpired,
             Self::AppStoreVersion { kind, .. }
             | Self::ReviewSubmission { kind, .. }
             | Self::BuildProcessing { kind, .. } => *kind,
