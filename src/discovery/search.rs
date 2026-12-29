@@ -40,7 +40,31 @@ pub const CHOICES: &[(&str, &str)] = &[
     ),
     (
         "list_customer_reviews",
-        "Ratings and reviews by customers; messages from Apple's App Review are in list_reviewer_threads.",
+        "Live ratings and reviews by customers of one app; stored history is in query_customer_review_history, and messages from Apple's App Review are in list_reviewer_threads.",
+    ),
+    (
+        "list_unanswered_customer_reviews",
+        "Live, one app at a time; check_all_customer_reviews reads the stored inbox of every app.",
+    ),
+    (
+        "sync_customer_reviews",
+        "Copies live reviews into the local history that the other history tools read; list_customer_reviews reads Apple without storing.",
+    ),
+    (
+        "check_all_customer_reviews",
+        "Stored inbox across apps, only unacknowledged reviews by default; use query_customer_review_history to search or in read-only mode.",
+    ),
+    (
+        "query_customer_review_history",
+        "Searches stored reviews and their past edits; list_customer_reviews reads the current ones from Apple.",
+    ),
+    (
+        "get_customer_review_summary",
+        "Counts, averages and rating trends from stored reviews; use query_customer_review_history for the reviews themselves.",
+    ),
+    (
+        "acknowledge_customer_reviews",
+        "Marks stored reviews as read locally; create_customer_review_response answers the customer.",
     ),
     (
         "list_reviewer_threads",

@@ -137,10 +137,17 @@ async fn submission_context_reads_items_across_pages_and_missing_builds() {
 #[tokio::test]
 async fn descriptors_are_read_only_and_unknown_names_pass_through() {
     let tools = reviews::tools();
-    assert_eq!(tools.len(), 2);
+    assert_eq!(tools.len(), 7);
+    let write_tools = [
+        "sync_customer_reviews",
+        "check_all_customer_reviews",
+        "acknowledge_customer_reviews",
+    ];
     for tool in &tools {
-        assert_eq!(tool["annotations"]["readOnlyHint"], true);
-        assert_eq!(tool["inputSchema"]["additionalProperties"], false);
+        let name = tool["name"].as_str().unwrap();
+        let expected_ro = !write_tools.contains(&name);
+        assert_eq!(tool["annotations"]["readOnlyHint"], expected_ro, "{name}");
+        assert_eq!(tool["inputSchema"]["additionalProperties"], false, "{name}");
     }
     let client = ApiClient::with_endpoint("http://127.0.0.1:1").unwrap();
     let other = reviews::handle(&client, "list_apps", &json!({})).await;
