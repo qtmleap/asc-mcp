@@ -85,8 +85,9 @@ impl Context {
 }
 
 /// Tools that never use an App Store Connect credential.
-const LOCAL: [&str; 4] = [
+const LOCAL: [&str; 5] = [
     "search_tools",
+    "acknowledge_customer_reviews",
     "staple_notarization",
     "get_fastlane_match_status",
     "sync_fastlane_match",
@@ -196,11 +197,17 @@ impl Server {
             .iter()
             .find(|t| t["name"].as_str() == Some(name))
             .ok_or_else(|| anyhow!("unknown tool"))?;
-        // Carry the transport policy on the client, so every handler that reads
-        // a local file sees it.
-        let client = self.api.as_ref().map(|api| match &context.file_policy {
-            Some(policy) => api.clone().with_notary_file_policy(policy.clone()),
-            None => api.clone(),
+        // Carry the transport policy and the app allowlist on the client, so
+        // every handler that reads local files or stored data sees them.
+        let client = self.api.as_ref().map(|api| {
+            let mut client = api.clone();
+            if let Some(policy) = &context.file_policy {
+                client = client.with_notary_file_policy(policy.clone());
+            }
+            if let Some(apps) = context.discovery.apps() {
+                client = client.with_allowed_apps(apps.clone());
+            }
+            client
         });
         // Settings decide first, then the arguments. The full check comes last,
         // because an app allowlist may look up a resource's owner over HTTP.

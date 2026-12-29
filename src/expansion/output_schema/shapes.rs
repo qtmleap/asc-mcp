@@ -8,6 +8,9 @@ pub fn string() -> Value {
 pub fn integer() -> Value {
     json!({"type":"integer"})
 }
+pub fn number() -> Value {
+    json!({"type":"number"})
+}
 pub fn boolean() -> Value {
     json!({"type":"boolean"})
 }

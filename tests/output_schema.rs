@@ -10,7 +10,9 @@ use serde_json::{Value, json};
 /// Module tools with a shape of their own. Document reads are checked one by
 /// one in `output_schema_reads`.
 const MODULE_TOOLS: &[&str] = &[
+    "acknowledge_customer_reviews",
     "apply_metadata_plan",
+    "check_all_customer_reviews",
     "check_submission_readiness",
     "delete_bundle_id",
     "delete_merchant_id",
@@ -21,6 +23,7 @@ const MODULE_TOOLS: &[&str] = &[
     "get_api_connection_status",
     "get_app_crash_report",
     "get_app_usage_report",
+    "get_customer_review_summary",
     "get_finance_report",
     "get_metadata_snapshot",
     "get_performance_regression_summary",
@@ -28,9 +31,11 @@ const MODULE_TOOLS: &[&str] = &[
     "get_sales_report",
     "list_unanswered_customer_reviews",
     "plan_metadata_update",
+    "query_customer_review_history",
     "revoke_certificate",
     "set_subscription_prices",
     "start_ci_build_run",
+    "sync_customer_reviews",
     "update_certificate",
 ];
 

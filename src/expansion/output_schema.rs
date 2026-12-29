@@ -6,6 +6,7 @@ use serde_json::Value;
 
 mod reads;
 mod reports;
+mod review_history;
 mod shapes;
 mod workflows;
 mod writes;
@@ -28,6 +29,7 @@ fn schema_for(tool: &Value) -> Option<Value> {
     let name = tool["name"].as_str()?;
     writes::schema(name, tool)
         .or_else(|| reports::schema(name))
+        .or_else(|| review_history::schema(name))
         .or_else(|| workflows::schema(name))
         .or_else(|| reads::schema(name, tool))
 }

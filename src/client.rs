@@ -4,7 +4,12 @@ use crate::api_error::{ApiError, MAX_ERROR_BODY, sensitive_values};
 use anyhow::{Result, anyhow, bail};
 use reqwest::{Method, Url};
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, sync::Arc, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
 
 mod auth;
 mod notary;
@@ -25,6 +30,8 @@ pub struct ApiClient {
     s3_endpoint: Option<Url>,
     notary_file_policy: Option<crate::notary::LocalFilePolicy>,
     profile: Option<Arc<str>>,
+    review_history_db: Option<PathBuf>,
+    allowed_apps: Option<Arc<BTreeSet<String>>>,
     auth: Arc<Auth>,
 }
 fn is_loopback(url: &Url) -> bool {
@@ -64,6 +71,29 @@ impl ApiClient {
     pub fn with_notary_file_policy(mut self, policy: crate::notary::LocalFilePolicy) -> Self {
         self.notary_file_policy = Some(policy);
         self
+    }
+    /// Explicit customer review history database. It wins over
+    /// `ASC_REVIEW_HISTORY_DB`, and an offline test client has no other source.
+    pub fn with_review_history_db(mut self, path: PathBuf) -> Self {
+        self.review_history_db = Some(path);
+        self
+    }
+    pub fn review_history_db(&self) -> Option<&Path> {
+        self.review_history_db.as_deref()
+    }
+    /// Limits handlers that read local data to these app IDs. The call pipeline
+    /// sets it from the operator's app allowlist.
+    pub fn with_allowed_apps(mut self, apps: BTreeSet<String>) -> Self {
+        self.allowed_apps = Some(Arc::new(apps));
+        self
+    }
+    /// `None` means unrestricted; an empty set allows no app.
+    pub fn allowed_apps(&self) -> Option<&BTreeSet<String>> {
+        self.allowed_apps.as_deref()
+    }
+    /// The API origin every request and pagination link must target.
+    pub(crate) fn origin(&self) -> &Url {
+        &self.origin
     }
     /// True when requests target a loopback test server instead of Apple.
     pub fn is_offline_test(&self) -> bool {
@@ -246,6 +276,59 @@ mod tests {
                 .unwrap_err()
                 .to_string()
                 .contains("origin")
+        );
+    }
+    #[test]
+    fn review_history_settings_are_unset_by_default() {
+        let client = ApiClient::with_endpoint("http://127.0.0.1:1").unwrap();
+        assert!(client.review_history_db().is_none());
+        assert!(client.allowed_apps().is_none());
+        let client = client
+            .with_review_history_db("/private/tmp/reviews.sqlite3".into())
+            .with_allowed_apps(BTreeSet::from(["123".to_owned()]));
+        assert_eq!(
+            client.review_history_db(),
+            Some(Path::new("/private/tmp/reviews.sqlite3"))
+        );
+        assert!(client.allowed_apps().unwrap().contains("123"));
+    }
+    #[test]
+    fn review_history_fingerprint_separates_credentials_only() {
+        use p256::pkcs8::EncodePrivateKey;
+        use sha2::{Digest, Sha256};
+        let pem = || {
+            p256::SecretKey::random(&mut rand_core::OsRng)
+                .to_pkcs8_pem(Default::default())
+                .unwrap()
+        };
+        let team = |issuer: &str, id: &str| {
+            ApiClient::with_key(issuer, id, pem().as_bytes())
+                .unwrap()
+                .review_history_fingerprint()
+        };
+        let expected = |input: &str| hex::encode(Sha256::digest(input));
+        assert_eq!(
+            team("issuer", "key"),
+            expected("asc-mcp:review-history:v1\0team\0issuer\0key")
+        );
+        // The private key is not an input.
+        assert_eq!(team("issuer", "key"), team("issuer", "key"));
+        let individual = ApiClient::with_individual_key("key", pem().as_bytes()).unwrap();
+        let fingerprint = individual.review_history_fingerprint();
+        assert_eq!(
+            fingerprint,
+            expected("asc-mcp:review-history:v1\0individual\0key")
+        );
+        // A loopback endpoint keeps the identity of the key.
+        let loopback = individual
+            .with_loopback_endpoint("http://127.0.0.1:1")
+            .unwrap();
+        assert_eq!(loopback.review_history_fingerprint(), fingerprint);
+        assert_eq!(
+            ApiClient::with_endpoint("http://127.0.0.1:1")
+                .unwrap()
+                .review_history_fingerprint(),
+            expected("asc-mcp:review-history:v1\0offline\0http://127.0.0.1:1/")
         );
     }
 }

@@ -15,6 +15,7 @@ pub mod protocol;
 pub mod provisioning;
 pub mod release;
 pub mod renewal;
+pub mod review_store;
 pub mod reviewer;
 pub mod safety;
 pub mod uploads;

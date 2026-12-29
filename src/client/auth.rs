@@ -1,12 +1,13 @@
 //! ES256 API key authentication (Team and Individual keys) and client
 //! construction from server configuration. Key material, key IDs and issuer
 //! IDs never leave this module except inside the signed `Authorization` header
-//! and as local redaction inputs.
+//! and as local redaction inputs. Local storage sees only a one-way hash.
 use super::{ApiClient, is_loopback, profiles};
 use anyhow::{Result, anyhow, bail};
 use jsonwebtoken::{Algorithm, EncodingKey, Header};
 use reqwest::Url;
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 use std::{
     env, fs,
     sync::{Arc, Mutex},
@@ -142,6 +143,8 @@ impl ApiClient {
             s3_endpoint: None,
             notary_file_policy: None,
             profile: None,
+            review_history_db: None,
+            allowed_apps: None,
             auth: Arc::new(auth),
         })
     }
@@ -171,6 +174,26 @@ impl ApiClient {
             Auth::Key { .. } => Some(KeyType::Team),
             Auth::Offline => None,
         }
+    }
+    /// Names the owner of the local customer review history: 64 lowercase hex
+    /// characters that reveal neither ID and never depend on the private key.
+    pub fn review_history_fingerprint(&self) -> String {
+        let (kind, identity) = match &*self.auth {
+            Auth::Key {
+                issuer: Some(issuer),
+                key_id,
+                ..
+            } => ("team", format!("{issuer}\0{key_id}")),
+            Auth::Key {
+                issuer: None,
+                key_id,
+                ..
+            } => ("individual", key_id.clone()),
+            Auth::Offline => ("offline", self.origin().as_str().to_owned()),
+        };
+        hex::encode(Sha256::digest(format!(
+            "asc-mcp:review-history:v1\0{kind}\0{identity}"
+        )))
     }
     /// Key and issuer IDs, only for scrubbing Apple error text.
     pub(super) fn identifiers(&self) -> Vec<String> {

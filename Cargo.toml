@@ -34,6 +34,7 @@ rand = "0.8"
 pbkdf2 = "0.12"
 sha1 = "0.10"
 rpassword = "7"
+rusqlite = { version = "0.39", features = ["bundled", "hooks"] }
 zeroize = "1"
 cookie = "0.18"
 fs2 = "0.4"

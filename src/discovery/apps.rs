@@ -37,6 +37,11 @@ pub(super) const BOUND: &[&str] = &[
     "publish_app_privacy_collection",
     "acknowledge_app_privacy_partial",
     "acknowledge_app_privacy_published_goal",
+    "sync_customer_reviews",
+    "check_all_customer_reviews",
+    "query_customer_review_history",
+    "get_customer_review_summary",
+    "acknowledge_customer_reviews",
 ];
 /// Tools whose resources are all named by ID arguments. Reviewed one by one: a
 /// tool added later is refused under an allowlist until it is listed here.

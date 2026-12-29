@@ -79,6 +79,7 @@ impl Server {
         let discovery = discovery::Config::from_env()?;
         let fastlane = fastlane::Config::from_env()?;
         let developer = DeveloperPortal::from_env()?;
+        crate::review_store::validate_env_path()?;
         let server = Self {
             api: ApiClient::from_env()?,
             reviewer: Reviewer::from_env()?,
