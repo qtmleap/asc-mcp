@@ -4,6 +4,8 @@ use anyhow::{Result, anyhow, bail};
 use serde_json::{Value, json};
 
 const PENDING: &str = "PENDING_DEVELOPER_RELEASE";
+/// Apple's `Platform` values for an App Store version.
+const PLATFORMS: &[&str] = &["IOS", "MAC_OS", "TV_OS", "VISION_OS"];
 
 pub async fn fetch(client: &ApiClient, version_id: &str) -> Result<Value> {
     let path = format!("/v1/appStoreVersions/{}", resource_segment(version_id)?);
@@ -48,7 +50,7 @@ pub fn validate(body: &Value, target: &Target) -> Result<String> {
     let attributes = &data["attributes"];
     if text(data, "type") != Some("appStoreVersions")
         || text(data, "id") != Some(&target.version_id)
-        || text(attributes, "platform") != Some("IOS")
+        || !text(attributes, "platform").is_some_and(|platform| PLATFORMS.contains(&platform))
         || text(attributes, "releaseType") != Some("MANUAL")
         || text(attributes, "versionString") != Some(&target.expected_version_string)
     {

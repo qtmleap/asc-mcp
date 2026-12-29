@@ -3,7 +3,8 @@
 //!
 //! `generated.json` is derived from the bundled Apple specification by
 //! `derive.rs`; never edit it by hand. `overrides.json` holds the reviewed
-//! exceptions, each with a reason. Overrides are applied first.
+//! exceptions, each with a reason. Overrides are applied first, except for
+//! `enum_extra`, which extends the generated enums.
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::{collections::BTreeMap, sync::OnceLock};
@@ -57,6 +58,9 @@ pub(super) struct Override {
     pub hints: BTreeMap<String, String>,
     /// Arguments whose enum lives in a request built outside the recipes.
     pub enum_from: BTreeMap<String, String>,
+    /// Values Apple accepts that the bundled document does not list yet, added
+    /// after the generated ones. Keys are `argument` or `filter.key`.
+    pub enum_extra: BTreeMap<String, Vec<String>>,
 }
 
 pub(super) fn generated() -> &'static Generated {
@@ -191,6 +195,34 @@ fn apply_facts(tool: &mut Value, facts: &Facts) {
     }
 }
 
+/// The enum published for `argument` or `filter.key`, on the property itself or
+/// on its array items.
+pub(super) fn published_enum<'a>(schema: &'a mut Value, key: &str) -> Option<&'a mut Vec<Value>> {
+    let property = match key.strip_prefix("filter.") {
+        Some(key) => schema
+            .pointer_mut("/properties/filter/properties")?
+            .get_mut(key)?,
+        None => schema.get_mut("properties")?.get_mut(key)?,
+    };
+    let holder = if property["type"] == "array" {
+        property.get_mut("items")?
+    } else {
+        property
+    };
+    holder.get_mut("enum")?.as_array_mut()
+}
+
+fn apply_extra(tool: &mut Value, entry: &Override) {
+    for (key, extra) in &entry.enum_extra {
+        let values = published_enum(&mut tool["inputSchema"], key).expect("published enum");
+        for value in extra {
+            if !values.iter().any(|known| known == value) {
+                values.push(json!(value));
+            }
+        }
+    }
+}
+
 /// Completes the exported descriptors in place.
 pub(super) fn apply(tools: &mut [Value]) {
     for tool in tools {
@@ -200,6 +232,9 @@ pub(super) fn apply(tools: &mut [Value]) {
         }
         if let Some(facts) = generated().tools.get(&name) {
             apply_facts(tool, facts);
+        }
+        if let Some(entry) = overrides().get(&name) {
+            apply_extra(tool, entry);
         }
         tool["inputSchema"]["additionalProperties"] = json!(false);
     }

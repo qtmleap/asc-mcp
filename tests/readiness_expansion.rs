@@ -281,6 +281,23 @@ async fn an_unreadable_resource_is_unknown_and_never_passes() {
 }
 
 #[tokio::test]
+async fn iphone_duo_screenshots_are_optional_and_do_not_replace_the_required_set() {
+    // The Apple Watch set becomes a Duo set; the watch is declared unsupported.
+    let args = json!({"app_id": "1", "version_id": "v1", "supports_apple_watch": false});
+    let mut fixture = passing();
+    body(&mut fixture, SETS)["data"][2]["attributes"]["screenshotDisplayType"] =
+        json!("APP_IPHONE_DUO");
+    let report = run_with(&fixture, args).await;
+    assert_eq!(check(&report, "screenshots")["status"], "pass");
+
+    let mut fixture = passing();
+    body(&mut fixture, SETS)["data"][0]["attributes"]["screenshotDisplayType"] =
+        json!("APP_IPHONE_DUO");
+    let report = run(&fixture).await;
+    assert_eq!(check(&report, "screenshots")["status"], "fail");
+}
+
+#[tokio::test]
 async fn optional_rules_drafts_and_later_products() {
     let mut fixture = passing();
     body(&mut fixture, SETS)["data"]

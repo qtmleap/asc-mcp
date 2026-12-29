@@ -10,6 +10,8 @@ const FIX: &[&str] = &[
     "upload_app_screenshot",
     "delete_screenshot",
 ];
+/// Either satisfies the iPhone requirement. `APP_IPHONE_DUO` is optional until
+/// April 2027 and does not replace them; its uploads are still checked.
 const IPHONE: &[&str] = &["APP_IPHONE_67", "APP_IPHONE_65"];
 const IPAD: &[&str] = &["APP_IPAD_PRO_3GEN_129", "APP_IPAD_PRO_129"];
 

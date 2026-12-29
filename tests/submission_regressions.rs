@@ -171,11 +171,32 @@ fn new_tool_arguments_reject_missing_blank_invalid_types_and_paths() {
     assert_eq!(encoded.path, "/v1/appStoreVersions/v%3F1/build");
     let spec: serde_json::Value =
         serde_json::from_str(include_str!("../doc/references/apple-asc/openapi.oas.json")).unwrap();
+    // Apple's documented values, then the reviewed one it does not list yet.
+    let mut wanted = spec["components"]["schemas"]["ScreenshotDisplayType"]["enum"].clone();
+    wanted.as_array_mut().unwrap().push(json!("APP_IPHONE_DUO"));
     assert_eq!(
         catalog::find("create_screenshot_set").unwrap()["inputSchema"]["properties"]["screenshot_display_type"]
             ["enum"],
-        spec["components"]["schemas"]["ScreenshotDisplayType"]["enum"]
+        wanted
     );
+    let duo = prepare_request(
+        "create_screenshot_set",
+        &json!({"localization_id":"l1","screenshot_display_type":"APP_IPHONE_DUO"}),
+    )
+    .unwrap();
+    assert_eq!(
+        duo.body.unwrap()["data"]["attributes"]["screenshotDisplayType"],
+        "APP_IPHONE_DUO"
+    );
+    let listed = prepare_request(
+        "list_screenshot_sets",
+        &json!({"localization_id":"l1","filter":{"screenshotDisplayType":["APP_IPHONE_DUO"]}}),
+    )
+    .unwrap();
+    assert!(listed.query.contains(&(
+        "filter[screenshotDisplayType]".into(),
+        "APP_IPHONE_DUO".into()
+    )));
 }
 
 /// Submitting needs a preview first. Mocks its reads, takes the token and

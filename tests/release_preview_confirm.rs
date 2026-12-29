@@ -9,6 +9,9 @@ use serde_json::json;
 fn tool_schema_declares_contract() {
     let tool = release::tool();
     assert_eq!(tool["name"], "release_app_store_version");
+    for platform in ["iOS", "macOS", "tvOS", "visionOS"] {
+        assert!(tool["description"].as_str().unwrap().contains(platform));
+    }
     let required = tool["inputSchema"]["required"].as_array().unwrap();
     for name in [
         "app_id",
@@ -82,15 +85,77 @@ async fn confirm_sends_exact_minimal_post_once() {
 }
 
 #[tokio::test]
+async fn every_app_store_platform_can_be_released_once() {
+    for platform in ["IOS", "MAC_OS", "TV_OS", "VISION_OS"] {
+        let server = MockServer::start_async().await;
+        let body = version_body(
+            "v1",
+            platform,
+            "MANUAL",
+            "PENDING_DEVELOPER_RELEASE",
+            Some("build1"),
+        );
+        get(&server, "v1", body).await;
+        let post = post(&server, 201, Some(created())).await;
+        let root = tempfile::tempdir().unwrap();
+        let client = api_client(&server);
+        let token = prepare(&client, root.path()).await;
+        post.assert_calls_async(0).await;
+        let args = confirm_args(&token);
+        let result = release::call(&client, root.path(), &args).await.unwrap();
+        assert_eq!(result["status"], "release_request_created", "{platform}");
+        let again = release::call(&client, root.path(), &args).await.unwrap();
+        assert_eq!(again["status"], "release_attempt_recorded", "{platform}");
+        post.assert_calls_async(1).await;
+    }
+}
+
+#[tokio::test]
 async fn mismatch_matrix_never_posts() {
     let cases = [
         ready("other"),
         version_body(
             "v1",
-            "MAC_OS",
+            "WATCH_OS",
             "MANUAL",
             "PENDING_DEVELOPER_RELEASE",
             Some("build1"),
+        ),
+        version_body(
+            "v1",
+            "tv_os",
+            "MANUAL",
+            "PENDING_DEVELOPER_RELEASE",
+            Some("build1"),
+        ),
+        {
+            let mut body = ready("v1");
+            body["data"]["attributes"]
+                .as_object_mut()
+                .unwrap()
+                .remove("platform");
+            body
+        },
+        {
+            let mut body = ready("v1");
+            body["data"]["attributes"]["platform"] = json!(null);
+            body
+        },
+        // Every platform keeps the other checks.
+        version_body(
+            "v1",
+            "TV_OS",
+            "AFTER_APPROVAL",
+            "PENDING_DEVELOPER_RELEASE",
+            Some("build1"),
+        ),
+        version_body("v1", "MAC_OS", "MANUAL", "READY_FOR_SALE", Some("build1")),
+        version_body(
+            "v1",
+            "VISION_OS",
+            "MANUAL",
+            "PENDING_DEVELOPER_RELEASE",
+            Some("build2"),
         ),
         version_body(
             "v1",

@@ -48,7 +48,7 @@ returns an error that says so.
 | File | Purpose |
 | --- | --- |
 | `src/catalog/generated.json` | Facts derived from `doc/references/apple-asc/openapi.oas.json`. Never edit it. |
-| `src/catalog/overrides.json` | Reviewed exceptions, each with a `reason`. |
+| `src/catalog/overrides.json` | Reviewed exceptions, each with a `reason`. `enum_extra` adds values that Apple accepts but the bundled document lacks; a test fails once the document lists them. |
 | `src/catalog/derive.rs` | The generator. Compiled for tests only, so the 7 MB document is not in the binary. |
 | `src/catalog/schema.rs` | Applies overrides, then facts, to the exported catalogue. |
 | `src/catalog/strict.rs` | Validation and suggestions. |

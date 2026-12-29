@@ -124,6 +124,36 @@ fn queries_check_field_names_and_required_filters() {
 }
 
 #[test]
+fn screenshot_sets_accept_iphone_duo() {
+    let create = |kind: &str| json!({"localization_id":"l1","screenshot_display_type":kind});
+    let list =
+        |kind: &str| json!({"localization_id":"l1","filter":{"screenshotDisplayType":[kind]}});
+    let shown = |tool: &str, path: &str| {
+        find(tool).unwrap()["inputSchema"]["properties"]
+            .pointer(path)
+            .and_then(Value::as_array)
+            .unwrap()
+            .contains(&json!("APP_IPHONE_DUO"))
+    };
+    assert!(shown(
+        "create_screenshot_set",
+        "/screenshot_display_type/enum"
+    ));
+    assert!(shown(
+        "list_screenshot_sets",
+        "/filter/properties/screenshotDisplayType/items/enum"
+    ));
+    for kind in ["APP_IPHONE_DUO", "APP_IPHONE_67"] {
+        validate("create_screenshot_set", &create(kind)).unwrap();
+        validate_request("create_screenshot_set", &create(kind)).unwrap();
+        validate("list_screenshot_sets", &list(kind)).unwrap();
+        validate_request("list_screenshot_sets", &list(kind)).unwrap();
+    }
+    assert!(validate("create_screenshot_set", &create("APP_IPHONE_TRIO")).is_err());
+    assert!(validate("list_screenshot_sets", &list("APP_IPHONE_TRIO")).is_err());
+}
+
+#[test]
 fn every_override_has_a_reason_and_a_tool() {
     for (name, entry) in schema::overrides() {
         let tool = find(name).unwrap_or_else(|| panic!("{name}: unknown tool"));
