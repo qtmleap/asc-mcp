@@ -316,7 +316,23 @@ set `ASC_REVIEW_RENEWAL_WAIT_SECS=0` in `runtime.env` and recreate the service w
 The HTTP server (`serve-http`, including the Docker service) can poll App Store Connect and post
 review, build and TestFlight changes to a Slack or Discord incoming webhook. stdio `serve` does not.
 It stays off until you set `ASC_NOTIFY_SLACK_WEBHOOK_URL` or `ASC_NOTIFY_DISCORD_WEBHOOK_URL`, and
-the first successful poll sends nothing. See the [notification guide](docs/notifications.md).
+the first successful poll sends nothing.
+
+To choose which status changes to receive, set `ASC_NOTIFY_CONFIG_PATH` to a YAML file and
+restart `serve-http`. Each list replaces the event preset for that category. For example:
+
+```yaml
+notifications:
+  testflight:
+    statuses: [IN_BETA_TESTING, BETA_REJECTED]
+  app_store:
+    statuses: [IN_REVIEW, READY_FOR_DISTRIBUTION, REJECTED]
+```
+
+TestFlight build expiry is off even with `ASC_NOTIFY_EVENTS=all`. Add `EXPIRED` to the
+TestFlight list to enable it. Use `statuses: []` to mute a category. See the
+[sample YAML](config/notifications.sample.yaml) for per-app overrides and the
+[notification guide](docs/notifications.md) for Docker setup and reviewer message settings.
 
 ## Optional: shared LocalGPT stack
 

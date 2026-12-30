@@ -18,10 +18,15 @@ fn build() -> BuildSnap {
 
 #[test]
 fn event_names_round_trip_and_match_the_stored_form() {
-    for kind in EventFilter::all().0 {
+    for kind in EventFilter::all()
+        .0
+        .into_iter()
+        .chain([EventKind::BuildExpired])
+    {
         assert_eq!(EventKind::parse(kind.as_str()), Some(kind));
         assert_eq!(serde_json::to_value(kind).unwrap(), kind.as_str());
     }
+    assert_eq!(EventKind::BuildExpired.as_str(), "build_expired");
     assert_eq!(EventFilter::all().0.len(), 10);
     assert_eq!(EventKind::parse("Beta_Distribution"), None);
     assert_eq!(EventKind::parse(""), None);
@@ -40,6 +45,37 @@ fn important_preset_leaves_out_routine_events() {
     }
     assert!(important.allows(EventKind::BetaDistribution));
     assert_eq!(important.0.len(), 7);
+}
+
+#[test]
+fn neither_preset_includes_build_expiry() {
+    assert!(!EventFilter::all().allows(EventKind::BuildExpired));
+    assert!(!EventFilter::important().allows(EventKind::BuildExpired));
+    assert!(!EventKind::BuildExpired.is_important());
+    // Processing uploads are a separate kind that `all` still includes.
+    assert!(EventFilter::all().allows(EventKind::BuildActivity));
+}
+
+#[test]
+fn an_expiry_queued_as_build_activity_counts_as_build_expired() {
+    for (expired, expected) in [
+        (true, EventKind::BuildExpired),
+        (false, EventKind::BuildActivity),
+    ] {
+        let stored = json!({
+            "type": "build_processing",
+            "kind": "build_activity",
+            "build_id": "b1",
+            "build_version": "42",
+            "marketing_version": null,
+            "platform": null,
+            "from_state": "PROCESSING",
+            "to_state": "PROCESSING",
+            "expired": expired,
+        });
+        let event: NotifyEvent = serde_json::from_value(stored).unwrap();
+        assert_eq!(event.kind(), expected, "expired: {expired}");
+    }
 }
 
 #[test]

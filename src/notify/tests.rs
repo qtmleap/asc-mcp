@@ -20,6 +20,7 @@ fn config(webhook: &str) -> NotifyConfig {
         app_ids: Vec::new(),
         locale: Locale::En,
         events: EventFilter::important(),
+        status_rules: rules::StatusRules::default(),
         include_message_body: false,
         poll_interval: Duration::from_secs(300),
     }

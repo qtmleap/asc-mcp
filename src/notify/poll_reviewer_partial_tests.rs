@@ -5,6 +5,7 @@ use crate::notify::{
     config::Destination,
     diff::apply_poll,
     model::{NotifyEvent, PollBundle},
+    rules::StatusRules,
     state::NotifyState,
 };
 
@@ -17,6 +18,7 @@ fn config() -> NotifyConfig {
         app_ids: Vec::new(),
         locale: Locale::En,
         events: EventFilter::all(),
+        status_rules: StatusRules::default(),
         include_message_body: false,
         poll_interval: Duration::from_secs(300),
     }

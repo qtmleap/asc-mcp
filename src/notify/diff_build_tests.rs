@@ -2,7 +2,7 @@ use super::tests::{api, config, events_after};
 use super::*;
 use crate::notify::model::{ApiAppPoll, EventFilter};
 
-fn build(id: &str, day: u32, processing: &str) -> BuildSnap {
+pub(super) fn build(id: &str, day: u32, processing: &str) -> BuildSnap {
     BuildSnap {
         id: id.into(),
         version: "42".into(),
@@ -17,7 +17,7 @@ fn build(id: &str, day: u32, processing: &str) -> BuildSnap {
     }
 }
 
-fn poll(builds: &[BuildSnap]) -> PollBundle {
+pub(super) fn poll(builds: &[BuildSnap]) -> PollBundle {
     api(
         "1",
         ApiAppPoll {
@@ -28,7 +28,7 @@ fn poll(builds: &[BuildSnap]) -> PollBundle {
 }
 
 /// `label:from>to` for every event.
-fn labels(events: &[NotifyEvent]) -> Vec<String> {
+pub(super) fn labels(events: &[NotifyEvent]) -> Vec<String> {
     let line = |label: &str, from: &Option<String>, to: &str| {
         format!("{label}:{}>{to}", from.as_deref().unwrap_or("-"))
     };
@@ -37,7 +37,7 @@ fn labels(events: &[NotifyEvent]) -> Vec<String> {
         .map(|event| match event {
             NotifyEvent::BuildProcessing {
                 expired: true,
-                kind: EventKind::BuildActivity,
+                kind: EventKind::BuildExpired,
                 ..
             } => "expired".to_owned(),
             NotifyEvent::BuildProcessing {
@@ -60,6 +60,24 @@ fn labels(events: &[NotifyEvent]) -> Vec<String> {
             other => panic!("unexpected {other:?}"),
         })
         .collect()
+}
+
+/// `all` plus build expiry, which has to be named.
+fn with_expiry() -> EventFilter {
+    let mut filter = EventFilter::all();
+    filter.0.insert(EventKind::BuildExpired);
+    filter
+}
+
+fn events_with(
+    state: &mut NotifyState,
+    poll: &PollBundle,
+    filter: EventFilter,
+) -> Vec<NotifyEvent> {
+    state.outbox.clear();
+    apply_poll(state, poll, &config(filter), 100);
+    let items = state.outbox.iter();
+    items.flat_map(|item| item.events.clone()).collect()
 }
 
 fn tracked(state: &NotifyState) -> Vec<&str> {
@@ -275,18 +293,30 @@ fn uploads_and_expiry_are_not_important() {
     b.expired = true;
     b.internal_build_state = Some("EXPIRED".into());
     b.external_build_state = Some("EXPIRED".into());
-    let mut filtered = state.clone();
-    assert_eq!(
-        apply_poll(
-            &mut filtered,
-            &poll(std::slice::from_ref(&b)),
-            &important,
-            3
-        )
-        .enqueued,
-        0
-    );
-    assert_eq!(labels(&events_after(&mut state, &poll(&[b]))), ["expired"]);
+    let expired = poll(std::slice::from_ref(&b));
+    // Filtered out, expiry still moves the baseline, so opting in later does not replay it.
+    for preset in [EventFilter::important(), EventFilter::all()] {
+        let mut filtered = state.clone();
+        let summary = apply_poll(&mut filtered, &expired, &config(preset), 3);
+        assert!(summary.dirty);
+        assert_eq!(summary.enqueued, 0);
+        assert!(events_with(&mut filtered, &expired, with_expiry()).is_empty());
+    }
+    let named = EventKind::parse("build_expired").unwrap();
+    let only = EventFilter(BTreeSet::from([named]));
+    let events = events_with(&mut state, &expired, only);
+    assert_eq!(labels(&events), ["expired"]);
+    assert_eq!(events[0].kind(), EventKind::BuildExpired);
+}
+
+#[test]
+fn a_build_already_expired_on_the_baseline_stays_silent() {
+    let mut state = NotifyState::default();
+    let mut b = build("b", 1, "VALID");
+    b.expired = true;
+    let page = poll(&[b]);
+    assert!(events_with(&mut state, &page, with_expiry()).is_empty());
+    assert!(events_with(&mut state, &page, with_expiry()).is_empty());
 }
 
 #[test]
@@ -295,7 +325,12 @@ fn expiry_does_not_hide_a_processing_result() {
     events_after(&mut state, &poll(&[build("b", 1, "PROCESSING")]));
     let mut b = build("b", 1, "VALID");
     b.expired = true;
-    let events = events_after(&mut state, &poll(&[b]));
+    let page = poll(&[b]);
+    for preset in [EventFilter::important(), EventFilter::all()] {
+        let events = events_with(&mut state.clone(), &page, preset);
+        assert_eq!(labels(&events), ["build_processed:PROCESSING>VALID"]);
+    }
+    let events = events_with(&mut state, &page, with_expiry());
     assert_eq!(
         labels(&events),
         ["build_processed:PROCESSING>VALID", "expired"]
@@ -321,7 +356,8 @@ fn an_oversized_batch_keeps_important_events_first() {
         poll(&builds)
     };
     events_after(&mut state, &poll(&[build("old", 1, "VALID")]));
-    let events = events_after(&mut state, &page("VALID"));
+    // Naming expiry makes 300 events, of which only the 100 expiries are not important.
+    let events = events_with(&mut state, &page("VALID"), with_expiry());
     assert_eq!(events.len(), MAX_EVENTS_PER_ITEM);
     assert!(events.iter().all(|event| event.kind().is_important()));
 }

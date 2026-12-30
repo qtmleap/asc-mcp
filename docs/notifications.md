@@ -43,6 +43,7 @@ There is no test-send command, so the first message arrives with the first chang
 | `ASC_NOTIFY_LOCALE` | `en` | `en`, `en-*`, `ja`, `ja-*` |
 | `ASC_NOTIFY_EVENTS` | `important` | `important`, `all` or `custom` |
 | `ASC_NOTIFY_CUSTOM_EVENTS` | unset | Comma-separated event names. Required with `custom`, rejected otherwise |
+| `ASC_NOTIFY_CONFIG_PATH` | unset | Path to an optional YAML file of [status filters](#status-filters-notificationsyaml) |
 | `ASC_NOTIFY_INCLUDE_MESSAGE_BODY` | `false` | `true`, `1`, `false` or `0` |
 | `ASC_NOTIFY_POLL_INTERVAL_SECS` | `300` | `60` to `86400` seconds |
 
@@ -78,7 +79,8 @@ notifications.
 | `review_submission` | no | yes | Other review submission states |
 | `reviewer_message` | yes | yes | A new or updated App Review message from Apple |
 | `build_processed` | yes | yes | Build processing finished, failed, was invalid or has an unknown state |
-| `build_activity` | no | yes | A build is processing or has expired |
+| `build_activity` | no | yes | A build is processing |
+| `build_expired` | no | no | A TestFlight build has expired |
 | `beta_review` | yes | yes | External TestFlight beta review state changes |
 | `beta_distribution` | yes | yes | Internal or external TestFlight distribution state changes |
 | `reviewer_auth_required` | yes | yes | The reviewer session needs your attention |
@@ -90,6 +92,16 @@ ASC_NOTIFY_EVENTS=custom
 ASC_NOTIFY_CUSTOM_EVENTS=app_store_version,review_submission_issue,reviewer_message
 ```
 
+**TestFlight expiry is off by default**, also with `ASC_NOTIFY_EVENTS=all`. To receive it, name
+`build_expired` in a custom selection (which then sends only the events it names):
+
+```dotenv
+ASC_NOTIFY_EVENTS=custom
+ASC_NOTIFY_CUSTOM_EVENTS=build_processed,beta_review,beta_distribution,build_expired
+```
+
+Alternatively, add `EXPIRED` or `'*'` to a TestFlight [status filter](#status-filters-notificationsyaml).
+
 **A review submission in `COMPLETE` is not an approval.** It means the submission finished; check
 the App Store version state for the outcome.
 
@@ -99,10 +111,109 @@ What you can receive depends on the configured credentials:
 - App Review messages and reviewer session alerts need a reviewer session.
 - With only a reviewer session, version and submission states are read through that session.
 
+## Status filters (`notifications.yaml`)
+
+An optional YAML file selects TestFlight and App Store statuses, globally and per app. Without it,
+the event settings above apply unchanged. It holds filters only: webhook URLs, app scope and the
+other settings stay in the environment. Start from
+[`config/notifications.sample.yaml`](../config/notifications.sample.yaml).
+
+```yaml
+notifications:
+  testflight:
+    statuses: [VALID, FAILED, INVALID, IN_BETA_TESTING, BETA_APPROVED, BETA_REJECTED]
+  app_store:
+    statuses: [IN_REVIEW, PENDING_DEVELOPER_RELEASE, REJECTED, UNRESOLVED_ISSUES]
+
+apps:
+  com.example.muted:       # bundle ID
+    testflight:
+      statuses: []         # mute TestFlight for this app
+  com.example.verbose:
+    testflight:
+      statuses: ['*']      # everything, including EXPIRED
+```
+
+Each status change is checked against the first `statuses` value that is set:
+
+1. `apps.<bundle_id>.testflight.statuses` or `apps.<bundle_id>.app_store.statuses`
+2. `notifications.testflight.statuses` or `notifications.app_store.statuses`
+3. Otherwise (omitted or `null`), `ASC_NOTIFY_EVENTS`
+
+| `statuses` | Sends |
+| --- | --- |
+| omitted or `null` | Whatever the next level selects |
+| `[]` | Nothing for this domain |
+| `['*']` | Every status, including `EXPIRED` and states Apple adds later. Keep the quotes |
+| `[A, B]` | Only the listed statuses |
+
+A list or `'*'` **replaces** `ASC_NOTIFY_EVENTS` for that domain, in both directions: it can send
+statuses the environment excludes, and it drops unlisted ones, including `EXPIRED` even if
+`build_expired` is selected. `reviewer_message` and `reviewer_auth_required` are not status events
+and always follow `ASC_NOTIFY_EVENTS`.
+
+Entries under `apps` do not change [which apps are watched](#app-scope). If an app's bundle ID is not
+known, its override cannot match and the global and environment settings apply.
+
+### Status names
+
+Names are case-sensitive. Names joined by `=` are aliases: listing either one matches both, and the
+message still shows Apple's exact state.
+
+**`testflight`** (build processing and expiry, beta review, internal and external distribution):
+
+- `PROCESSING`, `VALID`, `FAILED`, `INVALID`, `EXPIRED`
+- `PROCESSING_EXCEPTION`, `MISSING_EXPORT_COMPLIANCE`, `IN_EXPORT_COMPLIANCE_REVIEW`,
+  `READY_FOR_BETA_SUBMISSION`, `READY_FOR_BETA_TESTING`, `IN_BETA_TESTING`, `NOT_APPLICABLE`
+- `WAITING_FOR_REVIEW` = `WAITING_FOR_BETA_REVIEW`
+- `IN_REVIEW` = `IN_BETA_REVIEW`
+- `REJECTED` = `BETA_REJECTED`
+- `APPROVED` = `BETA_APPROVED`
+
+**`app_store`**, version states:
+
+- `PREPARE_FOR_SUBMISSION`, `READY_FOR_REVIEW`, `WAITING_FOR_REVIEW`, `IN_REVIEW`, `ACCEPTED`,
+  `PENDING_DEVELOPER_RELEASE`, `PENDING_APPLE_RELEASE`, `PENDING_CONTRACT`,
+  `PREORDER_READY_FOR_SALE`, `REJECTED`, `METADATA_REJECTED`, `INVALID_BINARY`,
+  `DEVELOPER_REJECTED`, `DEVELOPER_REMOVED_FROM_SALE`, `REMOVED_FROM_SALE`,
+  `WAITING_FOR_EXPORT_COMPLIANCE`, `REPLACED_WITH_NEW_VERSION`, `NOT_APPLICABLE`
+- `READY_FOR_SALE` = `READY_FOR_DISTRIBUTION`
+- `PROCESSING_FOR_APP_STORE` = `PROCESSING_FOR_DISTRIBUTION`
+
+**`app_store`**, review submission states: `READY_FOR_REVIEW`, `WAITING_FOR_REVIEW`, `IN_REVIEW`,
+`UNRESOLVED_ISSUES`, `CANCELING`, `COMPLETING`, `COMPLETE`.
+
+### Loading the file
+
+**Docker Compose:** save it as `~/.config/asc-mcp/credentials/notifications.yaml`, which is already
+mounted read-only, and add the container path to `runtime.env`. No Compose file change is needed.
+
+```dotenv
+ASC_NOTIFY_CONFIG_PATH=/run/asc-mcp/notifications.yaml
+```
+
+```sh
+./script/docker/compose.sh standalone up -d --build --force-recreate asc-mcp
+```
+
+**Native:**
+
+```sh
+export ASC_NOTIFY_CONFIG_PATH=/absolute/path/notifications.yaml
+```
+
+The file is read once at startup, so restart the server after editing it. If the path is set and a
+webhook URL is configured, a missing, unreadable or invalid file stops startup. Unknown keys or
+status names, `'*'` mixed with other names, repeated or malformed bundle IDs, more than 200 apps or
+64 entries in one list, files over 64 KiB, `%TAG` directives and text that is not UTF-8 are invalid.
+YAML anchors and aliases work, but everything they repeat counts towards these limits. Errors give a
+position or section, never file contents. An empty or comments-only file changes nothing.
+
 ## What polling does and does not report
 
 - Each app keeps a separate baseline for versions, submissions, builds and reviewer messages. Each
   is recorded silently after its first complete read. A failed or partial read leaves it unchanged.
+- Changes you filtered out still update the baseline, so selecting them later does not replay them.
 - Only differences between successful polls are visible. A state that appears and disappears
   between two polls is not reported.
 - Build polling covers the 50 most recently uploaded builds per app and follows up on a bounded set
@@ -121,6 +232,10 @@ poll interval also delays them.
 A pending notification is dropped after any other `4xx` response, 12 attempts or 24 hours. The
 outbox holds at most 200 items, so a long outage can lose notifications. Removing or changing a
 webhook URL discards its pending items.
+
+Pending notifications are checked again against the current event settings and status filters before
+every send. After you tighten either and restart, retries that are no longer selected are discarded
+unsent. This includes queued expiry notices unless expiry is now enabled.
 
 **Delivery is at-least-once while retrying, not exactly-once.** Incoming webhooks have no
 idempotency key, so if a timeout or connection reset happens after Slack or Discord accepted a

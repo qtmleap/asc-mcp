@@ -1,0 +1,43 @@
+# Optional status filters for Slack/Discord notifications; see docs/notifications.md.
+# Load with ASC_NOTIFY_CONFIG_PATH. No secrets belong here: webhook URLs stay in the environment.
+#
+# A `statuses` list replaces ASC_NOTIFY_EVENTS for status changes of that domain:
+#   omitted or null  inherit (app rule -> global rule -> ASC_NOTIFY_EVENTS)
+#   []               mute
+#   ['*']            every status, including EXPIRED and states Apple adds later (keep the quotes)
+# Delete a section to keep the environment's selection for it.
+
+notifications:
+  testflight:
+    # Add EXPIRED to be told when a build expires.
+    statuses:
+      - VALID
+      - FAILED
+      - INVALID
+      - PROCESSING_EXCEPTION
+      - MISSING_EXPORT_COMPLIANCE
+      - READY_FOR_BETA_TESTING
+      - IN_BETA_TESTING
+      - BETA_APPROVED
+      - BETA_REJECTED
+  app_store:
+    statuses:
+      - IN_REVIEW
+      - PENDING_DEVELOPER_RELEASE
+      - READY_FOR_DISTRIBUTION
+      - REJECTED
+      - METADATA_REJECTED
+      - INVALID_BINARY
+      - UNRESOLVED_ISSUES
+
+# Per-app overrides, keyed by bundle ID. Replace these placeholders or delete them.
+# They do not change which apps are watched.
+apps:
+  com.example.muted:
+    testflight:
+      statuses: [] # no TestFlight status messages; app_store still uses the global list
+  com.example.verbose:
+    testflight:
+      statuses: ['*']
+    app_store:
+      statuses: ['*']

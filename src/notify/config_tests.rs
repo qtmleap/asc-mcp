@@ -27,6 +27,7 @@ fn disabled_without_a_webhook_even_if_other_values_are_invalid() {
         (LOCALE, "fr"),
         (EVENTS, "nope"),
         (POLL_INTERVAL, "1"),
+        (CONFIG_PATH, "/nonexistent/notifications.yaml"),
     ];
     assert!(load(&others).unwrap().is_none());
 }
@@ -38,6 +39,7 @@ fn defaults() {
     assert!(config.app_ids.is_empty());
     assert_eq!(config.locale, Locale::En);
     assert_eq!(config.events, EventFilter::important());
+    assert_eq!(config.status_rules, StatusRules::default());
     assert!(!config.include_message_body);
     assert_eq!(config.poll_interval, Duration::from_secs(300));
 }
@@ -208,6 +210,70 @@ fn event_presets_and_custom_lists() {
     assert!(with_slack(&[(EVENTS, "custom"), (CUSTOM_EVENTS, ",")]).is_err());
     assert!(with_slack(&[(CUSTOM_EVENTS, "reviewer_message")]).is_err());
     assert!(with_slack(&[(EVENTS, "some")]).is_err());
+}
+
+fn build(to_state: &str, expired: bool) -> NotifyEvent {
+    NotifyEvent::BuildProcessing {
+        kind: EventKind::BuildProcessed,
+        build_id: "b".into(),
+        build_version: "1".into(),
+        marketing_version: None,
+        platform: None,
+        from_state: None,
+        to_state: to_state.into(),
+        expired,
+    }
+}
+
+#[test]
+fn build_expiry_needs_a_custom_selection() {
+    for mode in ["important", "all"] {
+        let config = with_slack(&[(EVENTS, mode)]).unwrap();
+        assert!(config.allows_event(None, &build("VALID", false)), "{mode}");
+        assert!(!config.allows_event(None, &build("VALID", true)), "{mode}");
+    }
+    let config = with_slack(&[(EVENTS, "custom"), (CUSTOM_EVENTS, "build_expired")]).unwrap();
+    assert!(config.allows_event(None, &build("VALID", true)));
+    assert!(!config.allows_event(None, &build("VALID", false)));
+}
+
+#[test]
+fn status_rules_override_the_event_selection() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("notifications.yaml");
+    let yaml = "
+notifications: { testflight: { statuses: [EXPIRED] } }
+apps: { com.example.muted: { testflight: { statuses: [] } } }
+";
+    std::fs::write(&path, yaml).unwrap();
+    let config = with_slack(&[(CONFIG_PATH, path.to_str().unwrap())]).unwrap();
+
+    let other = Some("com.example.other");
+    assert!(config.allows_event(other, &build("VALID", true)));
+    assert!(!config.allows_event(other, &build("VALID", false)));
+    assert!(!config.allows_event(Some("com.example.muted"), &build("VALID", true)));
+    // Events without a rule still follow the selection.
+    let auth = NotifyEvent::ReviewerAuthRequired { reason: None };
+    assert!(config.allows_event(other, &auth));
+}
+
+#[test]
+fn a_named_config_file_must_load() {
+    let blank = with_slack(&[(CONFIG_PATH, " ")]).unwrap();
+    assert_eq!(blank.status_rules, StatusRules::default());
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("SECRET.yaml");
+    let path_text = path.to_str().unwrap();
+    let load_error = || {
+        let error = with_slack(&[(CONFIG_PATH, path_text)]).unwrap_err();
+        let message = format!("{error:#}");
+        assert!(message.contains(CONFIG_PATH), "{message}");
+        assert!(!message.contains("SECRET"), "{message}");
+    };
+    load_error();
+    std::fs::write(&path, "SECRET: true").unwrap();
+    load_error();
 }
 
 #[test]

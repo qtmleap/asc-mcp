@@ -8,11 +8,14 @@ mod plain_text;
 mod poll_api;
 mod poll_reviewer;
 mod render;
+mod rules;
 mod send;
 mod state;
 
 #[cfg(test)]
 mod model_tests;
+#[cfg(test)]
+mod rules_contract_tests;
 #[cfg(test)]
 mod tests;
 
