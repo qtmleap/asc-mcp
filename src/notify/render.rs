@@ -24,7 +24,7 @@ struct Entry {
     excerpt: Option<String>,
 }
 
-const HEADINGS: [(&str, &str); 7] = [
+const HEADINGS: [(&str, &str); 8] = [
     ("App Review messages", "App Review からのメッセージ"),
     ("Reviewer session", "審査確認用セッション"),
     ("App Store version", "App Store バージョン"),
@@ -32,7 +32,22 @@ const HEADINGS: [(&str, &str); 7] = [
     ("TestFlight build", "TestFlight ビルド"),
     ("TestFlight beta review", "TestFlight ベータ審査"),
     ("TestFlight distribution", "TestFlight 配信"),
+    ("Customer reviews", "カスタマーレビュー"),
 ];
+
+/// Ratings are 1 to 5; anything higher is shown as 5.
+fn stars(rating: u8) -> String {
+    let filled = usize::from(rating.min(5));
+    format!("{}{}", "★".repeat(filled), "☆".repeat(5 - filled))
+}
+
+fn review_severity(rating: u8) -> Severity {
+    match rating {
+        0..=2 => Severity::Alert,
+        3 => Severity::Important,
+        _ => Severity::Good,
+    }
+}
 
 impl Style {
     fn subject(&self, name: String, platform: &Option<String>) -> String {
@@ -174,6 +189,23 @@ impl Style {
                 return self.message(created_date.as_deref(), rejection_codes, excerpt);
             }
             E::ReviewerAuthRequired { reason } => return self.sign_in(reason.as_deref()),
+            E::CustomerReview {
+                rating,
+                previous_rating,
+                territory,
+                title_excerpt,
+                body_excerpt,
+                ..
+            } => {
+                let text = [title_excerpt, body_excerpt]
+                    .into_iter()
+                    .filter(|_| include_body)
+                    .filter_map(|part| part.as_deref())
+                    .filter(|part| !part.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(" — ");
+                return self.customer_review(*rating, *previous_rating, territory, &text);
+            }
         };
         let mut entry = self.change(category, subject, from, to, event.kind().is_important());
         if category == 3 && to == "COMPLETE" {
@@ -211,6 +243,36 @@ impl Style {
             excerpt: excerpt
                 .map(|body| self.safe(body, MAX_EXCERPT))
                 .filter(|body| !body.is_empty()),
+        }
+    }
+
+    fn customer_review(
+        &self,
+        rating: u8,
+        previous: Option<u8>,
+        territory: &Option<String>,
+        text: &str,
+    ) -> Entry {
+        let level = review_severity(rating);
+        let title = match previous {
+            None => self.tr("New review", "新規レビュー"),
+            Some(_) => self.tr("Edited review", "編集されたレビュー"),
+        };
+        let score = match previous {
+            Some(previous) if previous != rating => {
+                format!("★{previous} → ★{rating} ({})", stars(rating))
+            }
+            _ => format!("{} ({rating}/5)", stars(rating)),
+        };
+        let mut line = format!("{} {} · {score}", marker(level), self.bold(title));
+        if let Some(territory) = territory {
+            line.push_str(&format!(" · {}", self.safe(territory, MAX_FIELD_CHARS)));
+        }
+        Entry {
+            category: 7,
+            severity: level,
+            line,
+            excerpt: Some(self.safe(text, MAX_EXCERPT)).filter(|text| !text.is_empty()),
         }
     }
 

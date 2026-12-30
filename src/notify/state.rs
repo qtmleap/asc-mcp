@@ -46,6 +46,21 @@ pub struct AppState {
     pub submissions: Option<BTreeMap<String, SubmissionSnap>>,
     pub builds: Option<BuildDomainState>,
     pub reviewer_messages: Option<BTreeMap<String, MessageBaselineEntry>>,
+    /// Missing in files written before customer reviews were polled.
+    #[serde(default)]
+    pub customer_reviews: Option<BTreeMap<String, CustomerReviewBaselineEntry>>,
+    /// A read behind this baseline filled its window, so there may be older reviews that the
+    /// baseline does not know. Stays set until the baseline is forgotten.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub customer_reviews_saturated: bool,
+}
+impl AppState {
+    /// The next complete read then records the reviews silently again. Returns whether there was
+    /// a baseline.
+    pub(super) fn forget_customer_reviews(&mut self) -> bool {
+        self.customer_reviews_saturated = false;
+        self.customer_reviews.take().is_some()
+    }
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
@@ -59,6 +74,17 @@ pub struct BuildDomainState {
 pub struct MessageBaselineEntry {
     /// sha256 of the date, body and codes; the body itself is never stored here.
     pub fingerprint: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CustomerReviewBaselineEntry {
+    pub rating: u8,
+    /// sha256("{rating}\0{title}\0{body}") hex; the text itself is never stored here.
+    pub fingerprint: String,
+    /// Normalized UTC RFC 3339 `createdDate`, which orders eviction and marks how far back
+    /// the known reviews reach.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_date: Option<String>,
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -199,6 +225,7 @@ impl NotifyState {
                     app.submissions.as_ref().map(json_len),
                     app.builds.as_ref().map(json_len),
                     app.reviewer_messages.as_ref().map(json_len),
+                    app.customer_reviews.as_ref().map(json_len),
                 ]
                 .into_iter()
                 .enumerate()
@@ -214,7 +241,10 @@ impl NotifyState {
                 0 => app.versions = None,
                 1 => app.submissions = None,
                 2 => app.builds = None,
-                _ => app.reviewer_messages = None,
+                3 => app.reviewer_messages = None,
+                _ => {
+                    app.forget_customer_reviews();
+                }
             }
         }
         true

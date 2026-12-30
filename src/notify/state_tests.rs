@@ -121,6 +121,42 @@ fn builds_saved_without_an_internal_state_still_load() {
     assert_eq!(snap.internal_build_state, None);
 }
 
+fn customer_reviews(count: usize) -> BTreeMap<String, CustomerReviewBaselineEntry> {
+    (0..count)
+        .map(|index| {
+            let entry = CustomerReviewBaselineEntry {
+                rating: 5,
+                fingerprint: "f".repeat(64),
+                created_date: (index % 2 == 0).then(|| "2026-01-01T00:00:00Z".into()),
+            };
+            (format!("r{index}"), entry)
+        })
+        .collect()
+}
+
+#[test]
+fn a_file_from_before_customer_reviews_loads_with_that_domain_unread() {
+    let (_dir, store) = store();
+    let lock = store.try_lock().unwrap().unwrap();
+    atomic_json(&store.path(), &serde_json::Value::Null).unwrap();
+    let legacy = r#"{"version":1,"apps":{"1":{"name":"App","bundle_id":null,"versions":{},
+        "submissions":null,"builds":null,"reviewer_messages":{}}}}"#;
+    fs::write(store.path(), legacy).unwrap();
+    let mut state = store.load(&lock).unwrap();
+    assert_eq!(state.apps["1"].customer_reviews, None);
+    assert!(!state.apps["1"].customer_reviews_saturated);
+    assert_eq!(state.apps["1"].versions, Some(BTreeMap::new()));
+
+    // Read but empty, unread, and filled stay distinguishable.
+    for domain in [Some(BTreeMap::new()), None, Some(customer_reviews(2))] {
+        let app = state.apps.get_mut("1").unwrap();
+        app.customer_reviews_saturated = domain.as_ref().is_some_and(|known| !known.is_empty());
+        app.customer_reviews = domain;
+        store.save(&lock, &mut state).unwrap();
+        assert_eq!(store.load(&lock).unwrap(), state);
+    }
+}
+
 #[test]
 fn lock_is_exclusive_and_released_on_drop() {
     let (_dir, store) = store();
@@ -282,6 +318,27 @@ fn size_bound_forgets_the_largest_domain_whole_and_keeps_the_rest() {
     assert!(state.apps["big"].reviewer_messages.is_some());
     assert_eq!(state.apps["small"].versions.as_ref().unwrap().len(), 3);
     assert_eq!(state.outbox.len(), 1);
+}
+
+#[test]
+fn size_bound_forgets_customer_reviews_whole() {
+    let app = AppState {
+        versions: Some(versions(3)),
+        reviewer_messages: Some(BTreeMap::new()),
+        customer_reviews: Some(customer_reviews(200)),
+        customer_reviews_saturated: true,
+        ..AppState::default()
+    };
+    let mut state = NotifyState {
+        apps: BTreeMap::from([("1".into(), app)]),
+        ..NotifyState::default()
+    };
+    state.prune_to(10_000);
+    assert!(json_len(&state) <= 10_000);
+    let app = &state.apps["1"];
+    assert_eq!(app.customer_reviews, None);
+    assert!(!app.customer_reviews_saturated);
+    assert!(app.versions.is_some() && app.reviewer_messages.is_some());
 }
 
 #[test]

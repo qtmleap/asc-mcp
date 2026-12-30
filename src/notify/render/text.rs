@@ -135,6 +135,8 @@ impl Style {
                 (DestinationKind::Slack, '>') => out.push_str("&gt;"),
                 (DestinationKind::Slack, '*') => out.push('∗'),
                 (DestinationKind::Slack, '~') => out.push('∼'),
+                // Slack cannot escape `_`, so a look-alike replaces it.
+                (DestinationKind::Slack, '_') => out.push('ˍ'),
                 (DestinationKind::Slack, '`') => out.push('\''),
                 (
                     DestinationKind::Discord,

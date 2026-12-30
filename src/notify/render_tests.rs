@@ -200,3 +200,228 @@ fn auth_alert_without_an_app() {
     assert!(text.contains("対応が必要です — asc-mcp"), "{text}");
     assert!(text.contains("再ログイン"), "{text}");
 }
+
+fn review(rating: u8, previous: Option<u8>) -> NotifyEvent {
+    review_with(rating, previous, Some("USA"), None, None)
+}
+
+fn review_with(
+    rating: u8,
+    previous_rating: Option<u8>,
+    territory: Option<&str>,
+    title: Option<&str>,
+    body: Option<&str>,
+) -> NotifyEvent {
+    NotifyEvent::CustomerReview {
+        review_id: "r".into(),
+        rating,
+        previous_rating,
+        territory: territory.map(str::to_owned),
+        created_date: None,
+        fingerprint: "fingerprint".into(),
+        title_excerpt: title.map(str::to_owned),
+        body_excerpt: body.map(str::to_owned),
+    }
+}
+
+/// The message text of either destination.
+fn body_of(kind: DestinationKind, events: Vec<NotifyEvent>, locale: Locale, body: bool) -> String {
+    let payload = render_payload(&item(kind, events), locale, body);
+    payload["text"]
+        .as_str()
+        .or_else(|| payload["embeds"][0]["description"].as_str())
+        .unwrap()
+        .to_owned()
+}
+
+#[test]
+fn new_and_edited_reviews_are_localized_for_both_destinations() {
+    use DestinationKind::{Discord, Slack};
+    use Locale::{En, Ja};
+    for (kind, locale, event, line) in [
+        (
+            Slack,
+            En,
+            review(5, None),
+            "✅ *New review* · ★★★★★ (5/5) · USA",
+        ),
+        (
+            Slack,
+            Ja,
+            review(5, None),
+            "✅ *新規レビュー* · ★★★★★ (5/5) · USA",
+        ),
+        (
+            Discord,
+            En,
+            review(1, None),
+            "🚨 **New review** · ★☆☆☆☆ (1/5) · USA",
+        ),
+        (
+            Discord,
+            Ja,
+            review(3, None),
+            "🔔 **新規レビュー** · ★★★☆☆ (3/5) · USA",
+        ),
+        (
+            Slack,
+            En,
+            review(5, Some(1)),
+            "✅ *Edited review* · ★1 → ★5 (★★★★★) · USA",
+        ),
+        (
+            Discord,
+            Ja,
+            review(2, Some(5)),
+            "🚨 **編集されたレビュー** · ★5 → ★2 (★★☆☆☆) · USA",
+        ),
+        (
+            Slack,
+            Ja,
+            review(4, Some(4)),
+            "✅ *編集されたレビュー* · ★★★★☆ (4/5) · USA",
+        ),
+        (
+            Discord,
+            En,
+            review(4, Some(4)),
+            "✅ **Edited review** · ★★★★☆ (4/5) · USA",
+        ),
+    ] {
+        let text = body_of(kind, vec![event], locale, false);
+        assert!(text.contains(line), "{line} not in {text}");
+        let heading = match locale {
+            En => "Customer reviews",
+            Ja => "カスタマーレビュー",
+        };
+        assert!(text.contains(heading), "{text}");
+    }
+}
+
+#[test]
+fn a_review_without_a_territory_ends_after_the_rating() {
+    let event = review_with(5, None, None, None, None);
+    let text = slack_text(
+        &item(DestinationKind::Slack, vec![event]),
+        Locale::En,
+        false,
+    );
+    assert!(text.contains("★★★★★ (5/5)\n\n"), "{text}");
+}
+
+#[test]
+fn rating_sets_the_severity_of_a_review() {
+    for (rating, headline, color) in [
+        (1, "🚨 Action needed", 0xE5484D),
+        (2, "🚨 Action needed", 0xE5484D),
+        (3, "🔔 Important update", 0x0A84FF),
+        (4, "✅ Good news", 0x30A46C),
+        (5, "✅ Good news", 0x30A46C),
+    ] {
+        let item = item(DestinationKind::Discord, vec![review(rating, None)]);
+        let embed = render_payload(&item, Locale::En, false)["embeds"][0].clone();
+        assert_eq!(embed["color"], color, "{rating} stars");
+        assert_eq!(embed["title"], format!("{headline} — Demo"));
+    }
+}
+
+#[test]
+fn app_review_messages_stay_above_low_ratings() {
+    let events = vec![review(1, None), message("words")];
+    let text = slack_text(&item(DestinationKind::Slack, events), Locale::En, false);
+    let messages = text.find("App Review messages").unwrap();
+    assert!(messages < text.find("Customer reviews").unwrap(), "{text}");
+}
+
+#[test]
+fn review_text_is_only_shown_while_disclosure_is_on() {
+    for (title, body, quote) in [
+        (Some("TITLE"), Some("BODY"), "\n> TITLE — BODY\n"),
+        (Some("TITLE"), None, "\n> TITLE\n"),
+        (None, Some("BODY"), "\n> BODY\n"),
+    ] {
+        for kind in [DestinationKind::Slack, DestinationKind::Discord] {
+            let event = review_with(5, None, None, title, body);
+            let shown = body_of(kind, vec![event.clone()], Locale::En, true);
+            assert!(shown.contains(quote), "{quote} not in {shown}");
+            let hidden = body_of(kind, vec![event], Locale::En, false);
+            for raw in ["TITLE", "BODY", "\n>"] {
+                assert!(!hidden.contains(raw), "{raw} in {hidden}");
+            }
+        }
+    }
+    let silent = body_of(
+        DestinationKind::Slack,
+        vec![review_with(5, None, None, Some(""), None)],
+        Locale::En,
+        true,
+    );
+    assert!(!silent.contains("\n>"), "{silent}");
+}
+
+#[test]
+fn review_text_cannot_mention_link_or_format() {
+    let event = review_with(
+        1,
+        None,
+        Some("<@U1>\u{202E}"),
+        Some("<!channel> *bold* ~struck~ `code` _italic_"),
+        Some(
+            "@everyone @here <@123> [click](https://evil.example) www.evil.example\u{202E}\nx\u{7}",
+        ),
+    );
+    for kind in [DestinationKind::Slack, DestinationKind::Discord] {
+        let text = body_of(kind, vec![event.clone()], Locale::En, true);
+        for raw in [
+            "<!channel>",
+            "<@U1",
+            "<@123",
+            "@everyone",
+            "@here",
+            "[click]",
+            "https://evil",
+            "www.evil",
+            "*bold*",
+            "~struck~",
+            "_italic_",
+            "\u{202E}",
+            "\u{7}",
+        ] {
+            // Slack has no masked links, so brackets stay as they are there.
+            let slack_brackets = kind == DestinationKind::Slack && raw == "[click]";
+            assert!(slack_brackets || !text.contains(raw), "{raw:?} in {text}");
+        }
+    }
+    let discord = render_payload(
+        &item(DestinationKind::Discord, vec![event.clone()]),
+        Locale::En,
+        true,
+    );
+    assert_eq!(discord["allowed_mentions"], json!({"parse": []}));
+    let slack = body_of(DestinationKind::Slack, vec![event], Locale::En, true);
+    assert!(slack.contains("&lt;!channel&gt;"), "{slack}");
+    assert!(!slack.contains('`'), "{slack}");
+    assert!(slack.contains("ˍitalicˍ"), "{slack}");
+}
+
+#[test]
+fn review_text_is_cut_to_the_excerpt_limit() {
+    let (title, body) = ("t".repeat(120), "b".repeat(500));
+    let event = review_with(5, None, None, Some(&title), Some(&body));
+    let text = body_of(DestinationKind::Slack, vec![event], Locale::En, true);
+    let kept = "b".repeat(MAX_EXCERPT - title.len() - 3);
+    assert!(text.contains(&format!("\n> {title} — {kept}…\n")), "{text}");
+}
+
+#[test]
+fn many_long_reviews_stay_within_the_body_limit() {
+    let long = "&".repeat(500);
+    let events = vec![review_with(1, None, Some("USA"), None, Some(&long)); 200];
+    for kind in [DestinationKind::Slack, DestinationKind::Discord] {
+        let text = body_of(kind, events.clone(), Locale::En, true);
+        assert!(text.chars().count() <= MAX_BODY_CHARS);
+        assert!(text.contains("New review"), "{text}");
+        assert!(text.contains("more changes"), "{text}");
+        assert!(text.contains("/apps/123456"), "{text}");
+    }
+}

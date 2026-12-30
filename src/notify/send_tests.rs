@@ -378,6 +378,54 @@ async fn disabled_disclosure_strips_queued_excerpts_before_sending_and_saving() 
     assert_eq!(fixture.persisted().outbox[0].events, [message(None)]);
 }
 
+#[tokio::test]
+async fn disabled_disclosure_strips_queued_review_text_before_sending_and_saving() {
+    let review = |title: Option<&str>, body: Option<&str>| NotifyEvent::CustomerReview {
+        review_id: "r1".into(),
+        rating: 1,
+        previous_rating: None,
+        territory: None,
+        created_date: None,
+        fingerprint: "fingerprint".into(),
+        title_excerpt: title.map(str::to_owned),
+        body_excerpt: body.map(str::to_owned),
+    };
+    let server = MockServer::start_async().await;
+    let leaked_title = server
+        .mock_async(|when, then| {
+            when.body_includes("QUEUEDTITLE");
+            then.status(200);
+        })
+        .await;
+    let leaked_body = server
+        .mock_async(|when, then| {
+            when.body_includes("QUEUEDBODY");
+            then.status(200);
+        })
+        .await;
+    let sent = server
+        .mock_async(|when, then| {
+            when.method(POST);
+            then.status(200);
+        })
+        .await;
+    let destination = slack(&server);
+    let mut due = item("due", &destination);
+    due.events = vec![review(Some("QUEUEDTITLE"), Some("QUEUEDBODY"))];
+    let mut later = due.clone();
+    later.delivery_id = "later".into();
+    later.next_attempt_at = NOW + 60;
+    let mut fixture = Fixture::new(vec![due, later]);
+
+    let result = fixture.drain(&config(vec![destination]), NOW).await;
+
+    assert_eq!(result, stats(1, 0, 0));
+    leaked_title.assert_calls_async(0).await;
+    leaked_body.assert_calls_async(0).await;
+    sent.assert_calls_async(1).await;
+    assert_eq!(fixture.persisted().outbox[0].events, [review(None, None)]);
+}
+
 #[test]
 fn backoff_doubles_from_thirty_seconds_up_to_the_cap() {
     let delays: Vec<i64> = (1..=7).map(backoff).collect();

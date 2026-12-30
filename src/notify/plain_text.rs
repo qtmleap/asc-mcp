@@ -1,4 +1,4 @@
-//! Lossy conversion of untrusted HTML to a single line of text.
+//! Lossy conversion of untrusted HTML or plain text to a single line of text.
 
 /// Longest entity body looked for after `&`, such as `#x10FFFF`.
 const MAX_ENTITY: usize = 8;
@@ -40,6 +40,14 @@ pub(super) fn from_html(html: &str) -> String {
         }
     }
     push(&mut out, rest);
+    out.truncate(out.trim_end().len());
+    out
+}
+
+/// The same cleanup for text that is not markup, so `<` and `&` stay literal.
+pub(super) fn from_plain(text: &str) -> String {
+    let mut out = String::new();
+    push(&mut out, text);
     out.truncate(out.trim_end().len());
     out
 }

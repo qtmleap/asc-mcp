@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub const MAX_STATE_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_APPS: usize = 50;
 pub const MAX_EXCERPT_CHARS: usize = 500;
+pub const MAX_REVIEW_TITLE_CHARS: usize = 120;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -53,10 +54,12 @@ pub enum EventKind {
     BetaDistribution,
     /// The reviewer session needs a human login.
     ReviewerAuthRequired,
+    /// New or edited App Store customer review.
+    CustomerReview,
 }
 impl EventKind {
     /// Every kind that can be named, including those outside the `all` preset.
-    const ALL: [Self; 11] = [
+    const ALL: [Self; 12] = [
         Self::AppStoreVersion,
         Self::AppStoreVersionMinor,
         Self::ReviewSubmissionIssue,
@@ -68,6 +71,7 @@ impl EventKind {
         Self::BetaReview,
         Self::BetaDistribution,
         Self::ReviewerAuthRequired,
+        Self::CustomerReview,
     ];
 
     pub fn parse(s: &str) -> Option<Self> {
@@ -87,6 +91,7 @@ impl EventKind {
             Self::BetaReview => "beta_review",
             Self::BetaDistribution => "beta_distribution",
             Self::ReviewerAuthRequired => "reviewer_auth_required",
+            Self::CustomerReview => "customer_review",
         }
     }
 
@@ -204,6 +209,21 @@ pub struct ReviewerMessageSnap {
     pub rejection_codes: Vec<String>,
 }
 
+/// The reviewer's nickname is left out on purpose, so it can never be disclosed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CustomerReviewSnap {
+    pub id: String,
+    /// Star rating, validated 1..=5.
+    pub rating: u8,
+    /// Never persisted in the baseline.
+    pub title: Option<String>,
+    /// Never persisted in the baseline.
+    pub body: Option<String>,
+    pub territory: Option<String>,
+    /// Normalized UTC RFC 3339 timestamp when present.
+    pub created_date: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum NotifyEvent {
@@ -263,6 +283,21 @@ pub enum NotifyEvent {
     ReviewerAuthRequired {
         reason: Option<String>,
     },
+    CustomerReview {
+        review_id: String,
+        rating: u8,
+        /// `None` for a new review. For an edited one, the rating before the edit;
+        /// the same rating means that only the title or body changed.
+        previous_rating: Option<u8>,
+        territory: Option<String>,
+        created_date: Option<String>,
+        /// sha256("{rating}\0{title}\0{body}") hex; never the text itself.
+        fingerprint: String,
+        /// Sanitized plain text, only while the operator allows disclosure.
+        title_excerpt: Option<String>,
+        /// Sanitized plain text, only while the operator allows disclosure.
+        body_excerpt: Option<String>,
+    },
 }
 impl NotifyEvent {
     pub fn kind(&self) -> EventKind {
@@ -276,12 +311,54 @@ impl NotifyEvent {
             Self::BetaDistribution { .. } => EventKind::BetaDistribution,
             Self::ReviewerMessage { .. } => EventKind::ReviewerMessage,
             Self::ReviewerAuthRequired { .. } => EventKind::ReviewerAuthRequired,
+            Self::CustomerReview { .. } => EventKind::CustomerReview,
         }
     }
 
     pub fn strip_body(&mut self) {
-        if let Self::ReviewerMessage { body_excerpt, .. } = self {
-            *body_excerpt = None;
+        match self {
+            Self::ReviewerMessage { body_excerpt, .. } => *body_excerpt = None,
+            Self::CustomerReview {
+                title_excerpt,
+                body_excerpt,
+                ..
+            } => {
+                *title_excerpt = None;
+                *body_excerpt = None;
+            }
+            _ => {}
+        }
+    }
+
+    /// The review that a customer review event is about.
+    pub fn customer_review_id(&self) -> Option<&str> {
+        match self {
+            Self::CustomerReview { review_id, .. } => Some(review_id),
+            _ => None,
+        }
+    }
+
+    /// Identifies one revision of a customer review, so that it is not queued twice for a
+    /// destination. `None` for events that may repeat.
+    pub fn outbox_dedup_key(&self, app_id: Option<&str>) -> Option<String> {
+        match self {
+            Self::CustomerReview {
+                review_id,
+                previous_rating,
+                fingerprint,
+                ..
+            } => {
+                let app = app_id.unwrap_or_default();
+                let change = if previous_rating.is_some() {
+                    "edit"
+                } else {
+                    "new"
+                };
+                Some(format!(
+                    "customer_review:{app}:{review_id}:{change}:{fingerprint}"
+                ))
+            }
+            _ => None,
         }
     }
 }
@@ -293,6 +370,10 @@ pub struct ApiAppPoll {
     pub submissions: Option<Vec<SubmissionSnap>>,
     /// First page plus the follow-up for unresolved builds.
     pub builds: Option<Vec<BuildSnap>>,
+    /// The most recent reviews. Also `None` while the event is not selected.
+    pub customer_reviews: Option<Vec<CustomerReviewSnap>>,
+    /// The read of `customer_reviews` filled its window, so older reviews may exist unread.
+    pub customer_reviews_saturated: bool,
 }
 
 #[derive(Debug, Default)]
@@ -339,7 +420,15 @@ pub(crate) fn scrub(text: String) -> String {
 /// Untrusted HTML to one line of plain text, at most `max_chars` characters.
 /// The result is not escaped for any markup.
 pub(crate) fn html_to_plain_excerpt(html: &str, max_chars: usize) -> String {
-    let text = super::plain_text::from_html(html);
+    truncate_scrubbed(super::plain_text::from_html(html), max_chars)
+}
+
+/// The same for untrusted text that is not markup.
+pub(crate) fn plain_text_excerpt(raw: &str, max_chars: usize) -> String {
+    truncate_scrubbed(super::plain_text::from_plain(raw), max_chars)
+}
+
+fn truncate_scrubbed(text: String, max_chars: usize) -> String {
     // Redact before cutting, so that no part of a secret survives at the end.
     let text = scrub(text);
     if text.chars().count() <= max_chars {

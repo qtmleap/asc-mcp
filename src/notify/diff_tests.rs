@@ -2,6 +2,7 @@ use super::*;
 use crate::notify::{
     config::Destination,
     model::{ApiAppPoll, ApiPollResult, DestinationKind, EventFilter, Locale, ReviewerPollResult},
+    poll_api::REVIEW_WINDOW_SIZE,
 };
 use std::time::Duration;
 
@@ -397,4 +398,290 @@ fn growth_is_bounded_without_forgetting_listed_items() {
     events_after(&mut state, &versions(&all[..1]));
     assert_eq!(state.apps.len(), MAX_TRACKED_APPS);
     assert!(state.apps.contains_key("1"));
+}
+
+fn review(id: &str, rating: u8, body: &str) -> CustomerReviewSnap {
+    CustomerReviewSnap {
+        id: id.into(),
+        rating,
+        title: Some("Private title".into()),
+        body: Some(body.into()),
+        territory: Some("JPN".into()),
+        created_date: Some("2026-06-01T00:00:00Z".into()),
+    }
+}
+
+/// A review of the given minute, so that a higher number is newer.
+fn review_at(minute: usize) -> CustomerReviewSnap {
+    let (hour, rest) = (minute / 60, minute % 60);
+    CustomerReviewSnap {
+        created_date: Some(format!("2026-06-01T{hour:02}:{rest:02}:00Z")),
+        // The ID order is the reverse of the age order.
+        ..review(&format!("r{:04}", 9999 - minute), 5, "body")
+    }
+}
+
+/// One read of the review window, which is full once it has that many rows.
+fn reviews(items: Vec<CustomerReviewSnap>) -> PollBundle {
+    let app = ApiAppPoll {
+        customer_reviews_saturated: items.len() >= REVIEW_WINDOW_SIZE,
+        customer_reviews: Some(items),
+        ..ApiAppPoll::default()
+    };
+    api("1", app)
+}
+
+/// `(review ID, rating, previous rating)` of customer review events.
+fn rated(events: &[NotifyEvent]) -> Vec<(&str, u8, Option<u8>)> {
+    events
+        .iter()
+        .map(|event| match event {
+            NotifyEvent::CustomerReview {
+                review_id,
+                rating,
+                previous_rating,
+                ..
+            } => (review_id.as_str(), *rating, *previous_rating),
+            other => panic!("unexpected {other:?}"),
+        })
+        .collect()
+}
+
+fn known_reviews(state: &NotifyState) -> &BTreeMap<String, CustomerReviewBaselineEntry> {
+    state.apps["1"].customer_reviews.as_ref().unwrap()
+}
+
+#[test]
+fn customer_reviews_are_seeded_silently_then_new_and_edited_ones_notify() {
+    // An app known from before customer reviews were polled has no baseline for them.
+    let mut state = NotifyState::default();
+    events_after(&mut state, &versions(&[("v1", "IN_REVIEW")]));
+    assert_eq!(state.apps["1"].customer_reviews, None);
+
+    let seed = reviews(vec![review("r1", 1, "bad"), review("r2", 3, "fine")]);
+    assert!(events_after(&mut state, &seed).is_empty());
+    assert_eq!(known_reviews(&state).len(), 2);
+    let again = apply_poll(&mut state, &seed, &config(EventFilter::all()), 1);
+    assert!(!again.dirty && again.enqueued == 0);
+
+    let poll = reviews(vec![
+        review("r3", 5, "new"),
+        review("r3", 2, "a repeated row of an overlapping page"),
+        review("r1", 5, "bad"),
+        review("r2", 3, "fine, edited"),
+    ]);
+    let events = events_after(&mut state, &poll);
+    let expected = [("r3", 5, None), ("r1", 5, Some(1)), ("r2", 3, Some(3))];
+    assert_eq!(rated(&events), expected);
+    assert!(events_after(&mut state, &poll).is_empty());
+    // A review that is no longer listed is not new when it returns.
+    assert!(events_after(&mut state, &reviews(vec![])).is_empty());
+    assert!(events_after(&mut state, &poll).is_empty());
+}
+
+#[test]
+fn the_first_review_of_an_app_without_any_notifies() {
+    let mut state = NotifyState::default();
+    let first = apply_poll(&mut state, &reviews(vec![]), &config(EventFilter::all()), 1);
+    assert!(first.dirty && first.enqueued == 0);
+    assert!(known_reviews(&state).is_empty());
+    let events = events_after(&mut state, &reviews(vec![review("r1", 5, "a")]));
+    assert_eq!(rated(&events), [("r1", 5, None)]);
+}
+
+#[test]
+fn review_text_is_queued_only_when_disclosed_and_never_in_the_baseline() {
+    for disclosed in [false, true] {
+        let mut state = NotifyState::default();
+        let mut all = config(EventFilter::all());
+        all.include_message_body = disclosed;
+        apply_poll(&mut state, &reviews(vec![]), &all, 1);
+        let long = format!("Private words\n{}", "x".repeat(MAX_EXCERPT_CHARS));
+        let mut blank = review("r2", 5, "\u{202E}");
+        blank.title = None;
+        let poll = reviews(vec![review("r1", 5, &long), blank]);
+        apply_poll(&mut state, &poll, &all, 2);
+        let excerpts: Vec<_> = state.outbox[0]
+            .events
+            .iter()
+            .map(|event| match event {
+                NotifyEvent::CustomerReview {
+                    title_excerpt,
+                    body_excerpt,
+                    ..
+                } => (title_excerpt.as_deref(), body_excerpt.as_deref()),
+                other => panic!("unexpected {other:?}"),
+            })
+            .collect();
+        assert_eq!(excerpts[0].0, disclosed.then_some("Private title"));
+        assert_eq!(excerpts[0].1.is_some(), disclosed);
+        if let Some(body) = excerpts[0].1 {
+            assert!(body.starts_with("Private words x"));
+            assert_eq!(body.chars().count(), MAX_EXCERPT_CHARS);
+        }
+        assert_eq!(excerpts[1], (None, None));
+        let baseline = serde_json::to_string(&state.apps).unwrap();
+        assert!(!baseline.contains("Private"), "{baseline}");
+        let outbox = serde_json::to_string(&state.outbox).unwrap();
+        assert_eq!(outbox.contains("Private"), disclosed);
+    }
+}
+
+#[test]
+fn an_old_review_that_moves_into_a_full_window_is_not_new() {
+    let window =
+        |minutes: std::ops::Range<usize>| -> Vec<_> { minutes.rev().map(review_at).collect() };
+    let mut state = NotifyState::default();
+    events_after(&mut state, &reviews(window(10..10 + REVIEW_WINDOW_SIZE)));
+    // The newest review was deleted, so one from before the window appears.
+    let shifted = reviews(window(9..9 + REVIEW_WINDOW_SIZE));
+    assert!(events_after(&mut state, &shifted).is_empty());
+    let mut old = review_at(9);
+    assert!(known_reviews(&state).contains_key(&old.id));
+    // It is tracked from then on, and a newer review still notifies.
+    old.rating = 1;
+    let events = events_after(&mut state, &reviews(vec![review_at(500), old.clone()]));
+    let new = review_at(500).id;
+    let expected = [(new.as_str(), 5, None), (old.id.as_str(), 1, Some(5))];
+    assert_eq!(rated(&events), expected);
+
+    // Below a full window every review is known, so an old date only means a late arrival.
+    let mut state = NotifyState::default();
+    events_after(&mut state, &reviews(window(10..9 + REVIEW_WINDOW_SIZE)));
+    let events = events_after(&mut state, &reviews(vec![review_at(9)]));
+    assert_eq!(events.len(), 1);
+}
+
+#[test]
+fn overlapping_pages_that_fill_the_window_keep_the_floor() {
+    let window =
+        |minutes: std::ops::Range<usize>| -> Vec<_> { minutes.rev().map(review_at).collect() };
+    let mut state = NotifyState::default();
+    // Two full pages that share one review.
+    let mut pages = window(10..9 + REVIEW_WINDOW_SIZE);
+    pages.insert(50, pages[49].clone());
+    assert_eq!(pages.len(), REVIEW_WINDOW_SIZE);
+    events_after(&mut state, &reviews(pages));
+    assert_eq!(known_reviews(&state).len(), REVIEW_WINDOW_SIZE - 1);
+    assert!(state.apps["1"].customer_reviews_saturated);
+
+    // A short read does not make the baseline complete.
+    assert!(events_after(&mut state, &reviews(vec![])).is_empty());
+    let shifted = reviews(window(8..8 + REVIEW_WINDOW_SIZE));
+    assert!(events_after(&mut state, &shifted).is_empty());
+    let new = review_at(500);
+    let events = events_after(&mut state, &reviews(vec![new.clone()]));
+    assert_eq!(rated(&events), [(new.id.as_str(), 5, None)]);
+}
+
+#[test]
+fn turning_customer_reviews_off_forgets_them_but_a_failed_read_does_not() {
+    let mut state = NotifyState::default();
+    let on = config(EventFilter::all());
+    let off = config(EventFilter([EventKind::AppStoreVersion].into()));
+    // The other domains are read, the reviews are not.
+    let unread = versions(&[("v1", "IN_REVIEW")]);
+    let seed: Vec<_> = (0..REVIEW_WINDOW_SIZE).map(review_at).collect();
+    apply_poll(&mut state, &unread, &on, 1);
+    apply_poll(&mut state, &reviews(seed), &on, 2);
+    let seeded = state.apps["1"].clone();
+    assert!(seeded.customer_reviews.is_some() && seeded.customer_reviews_saturated);
+
+    for failed in [&unread, &PollBundle::default()] {
+        assert!(!apply_poll(&mut state, failed, &on, 3).dirty);
+        assert_eq!(state.apps["1"], seeded);
+    }
+    let changed = |rating| reviews(vec![review("new", rating, "a"), review_at(1)]);
+    let after_failure = apply_poll(&mut state.clone(), &changed(5), &on, 4);
+    assert_eq!(after_failure.enqueued, 1);
+
+    // Also for an app that this tick could not read at all.
+    state.apps.insert("2".into(), seeded.clone());
+    assert!(apply_poll(&mut state, &unread, &off, 5).dirty);
+    for app in state.apps.values() {
+        assert_eq!(app.customer_reviews, None);
+        assert!(!app.customer_reviews_saturated);
+        assert_eq!(app.versions, seeded.versions);
+    }
+    assert!(!apply_poll(&mut state, &unread, &off, 6).dirty);
+
+    // On again: everything that changed in between is recorded silently.
+    let reseeded = apply_poll(&mut state, &changed(5), &on, 7);
+    assert!(reseeded.dirty && reseeded.enqueued == 0);
+    assert_eq!(known_reviews(&state).len(), 2);
+    assert_eq!(apply_poll(&mut state, &changed(1), &on, 8).enqueued, 1);
+}
+
+#[test]
+fn a_review_edited_back_and_forth_ends_on_its_last_revision() {
+    let mut state = NotifyState::default();
+    let all = config(EventFilter::all());
+    apply_poll(&mut state, &reviews(vec![]), &all, 1);
+    for (now, rating) in [(2, 1), (3, 5), (4, 1), (5, 5)] {
+        let poll = reviews(vec![review("r1", rating, "a")]);
+        assert_eq!(apply_poll(&mut state, &poll, &all, now).enqueued, 1);
+    }
+    let pending: Vec<_> = state.outbox.iter().flat_map(|i| i.events.clone()).collect();
+    let expected = [
+        ("r1", 1, None),
+        ("r1", 5, Some(1)),
+        ("r1", 1, Some(5)),
+        ("r1", 5, Some(1)),
+    ];
+    assert_eq!(rated(&pending), expected);
+}
+
+#[test]
+fn a_review_revision_is_not_queued_twice_in_a_row_for_a_destination() {
+    let mut state = NotifyState::default();
+    let mut all = config(EventFilter::all());
+    let poll = |rating| reviews(vec![review("r1", rating, "a")]);
+    apply_poll(&mut state, &poll(1), &all, 1);
+    let before = state.apps.clone();
+    assert_eq!(apply_poll(&mut state, &poll(5), &all, 2).enqueued, 1);
+
+    // The older baseline makes the same edit show up again.
+    state.apps = before.clone();
+    let repeated = apply_poll(&mut state, &poll(5), &all, 3);
+    assert!(repeated.dirty && repeated.enqueued == 0);
+    assert_eq!(state.outbox.len(), 1);
+
+    // Only the repeated edit is left out, also once another review waits behind it.
+    let both = reviews(vec![review("r1", 5, "a"), review("r2", 3, "b")]);
+    state.apps = before.clone();
+    assert_eq!(apply_poll(&mut state, &both, &all, 4).enqueued, 1);
+    assert_eq!(rated(&state.outbox[1].events), [("r2", 3, None)]);
+    state.apps = before.clone();
+    assert_eq!(apply_poll(&mut state, &poll(5), &all, 5).enqueued, 0);
+
+    // A destination without the pending revision still gets it.
+    all.destinations.push(Destination::for_test(
+        DestinationKind::Discord,
+        "https://discord.com/api/webhooks/1/x",
+    ));
+    state.apps = before;
+    assert_eq!(apply_poll(&mut state, &poll(5), &all, 6).enqueued, 1);
+    let added = state.outbox.last().unwrap();
+    assert_eq!(added.dest_kind, DestinationKind::Discord);
+    // Once delivered, a revision may be queued again.
+    state.outbox.clear();
+    apply_poll(&mut state, &poll(1), &all, 7);
+    assert_eq!(state.outbox.len(), 2);
+}
+
+#[test]
+fn customer_review_growth_evicts_the_oldest_unlisted_first() {
+    let mut state = NotifyState::default();
+    let mut all: Vec<_> = (0..MAX_ITEMS_PER_DOMAIN + 2).map(review_at).collect();
+    all[1].created_date = None;
+    events_after(&mut state, &reviews(all.clone()));
+    assert_eq!(known_reviews(&state).len(), all.len());
+
+    // The oldest review is still listed, and the undated one counts as the newest.
+    events_after(&mut state, &reviews(vec![all[0].clone()]));
+    let known = known_reviews(&state);
+    assert_eq!(known.len(), MAX_ITEMS_PER_DOMAIN);
+    assert!(known.contains_key(&all[0].id) && known.contains_key(&all[1].id));
+    assert!(!known.contains_key(&all[2].id) && !known.contains_key(&all[3].id));
+    assert!(known.contains_key(&all[4].id));
 }
