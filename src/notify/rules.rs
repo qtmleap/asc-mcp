@@ -251,7 +251,9 @@ fn event_status(event: &NotifyEvent) -> Option<(StatusDomain, &str)> {
         | NotifyEvent::ReviewSubmission { to_state, .. } => {
             Some((StatusDomain::AppStore, to_state.as_str()))
         }
-        NotifyEvent::ReviewerMessage { .. } | NotifyEvent::ReviewerAuthRequired { .. } => None,
+        NotifyEvent::ReviewerMessage { .. }
+        | NotifyEvent::ReviewerAuthRequired { .. }
+        | NotifyEvent::CustomerReview { .. } => None,
     }
 }
 

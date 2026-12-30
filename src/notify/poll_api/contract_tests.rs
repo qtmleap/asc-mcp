@@ -79,6 +79,60 @@ fn queries_match_the_api_specification() {
     check(BUILDS, "sort", "-uploadedDate");
     check(BUILDS, "include", BUILD_INCLUDE);
     check(BUILDS, "limit", &BUILD_LIMIT.to_string());
+    let reviews = "/v1/apps/{id}/customerReviews";
+    check(reviews, "sort", "-createdDate");
+    check(reviews, "limit", &REVIEW_LIMIT.to_string());
+}
+
+#[test]
+fn malformed_customer_reviews_are_skipped_unless_none_is_valid() {
+    for (pointer, value) in [
+        ("/type", json!("apps")),
+        ("/id", json!("")),
+        ("/attributes/rating", Value::Null),
+        ("/attributes/rating", json!(0)),
+        ("/attributes/rating", json!(6)),
+        ("/attributes/rating", json!(261)),
+        ("/attributes/rating", json!(4.5)),
+        ("/attributes/rating", json!("5")),
+        ("/attributes/title", json!(7)),
+        ("/attributes/body", json!([])),
+        ("/attributes/territory", json!({})),
+        ("/attributes/createdDate", json!("yesterday")),
+    ] {
+        let mut row = review("bad");
+        *row.pointer_mut(pointer).unwrap() = value;
+        assert!(
+            customer_review_snaps(&list(vec![row.clone()]), "1").is_err(),
+            "{pointer}"
+        );
+        let found = customer_review_snaps(&list(vec![row, review("good")]), "1").unwrap();
+        assert_eq!(found.len(), 1, "{pointer}");
+        assert_eq!(found[0].id, "good", "{pointer}");
+    }
+    assert!(
+        customer_review_snaps(&list(vec![]), "1")
+            .unwrap()
+            .is_empty()
+    );
+    assert!(customer_review_snaps(&json!({}), "1").is_err());
+
+    // Everything except the ID and the rating may be missing.
+    let bare = json!({"type":"customerReviews","id":"r","attributes":{"rating":1,"title":" "}});
+    let found = customer_review_snaps(&list(vec![bare]), "1").unwrap();
+    assert_eq!((found[0].rating, &found[0].title), (1, &None));
+    assert_eq!(found[0].created_date, None);
+}
+
+#[test]
+fn a_customer_review_of_another_app_rejects_the_page() {
+    let owned = |app: &str| {
+        let mut row = review("r2");
+        row["relationships"] = json!({"app":{"data":{"type":"apps","id":app}}});
+        list(vec![review("r1"), row])
+    };
+    assert_eq!(customer_review_snaps(&owned("1"), "1").unwrap().len(), 2);
+    assert!(customer_review_snaps(&owned("2"), "1").is_err());
 }
 
 #[tokio::test]

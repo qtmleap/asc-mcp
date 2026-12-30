@@ -3,11 +3,14 @@
 //! A domain is `Some` only after a complete, well-formed read scoped to one app;
 //! anything else stays `None`, so a partial read can never look like a change.
 use super::model::{
-    ApiAppPoll, ApiPollResult, AppMeta, BuildSnap, MAX_APPS, SubmissionSnap, VersionSnap,
+    ApiAppPoll, ApiPollResult, AppMeta, BuildSnap, CustomerReviewSnap, MAX_APPS, SubmissionSnap,
+    VersionSnap,
 };
 use crate::{api_error::ApiError, client::ApiClient};
 use anyhow::{Result, anyhow, bail};
-use parse::{app_meta, build_snaps, digits, rows, submission_snap, version_snap};
+use parse::{
+    app_meta, build_snaps, customer_review_snaps, digits, rows, submission_snap, version_snap,
+};
 use reqwest::Url;
 use serde_json::Value;
 use std::{
@@ -25,21 +28,28 @@ const APP_TIMEOUT: Duration = Duration::from_secs(55);
 const BUILD_LIMIT: usize = 50;
 /// Follow-up reads per app; together they cover every build the state can track.
 const MAX_FOLLOW_UPS: usize = 2;
+const REVIEW_LIMIT: usize = 50;
+const MAX_REVIEW_PAGES: usize = 2;
+/// The most customer reviews one poll reads per app, newest first.
+pub(super) const REVIEW_WINDOW_SIZE: usize = REVIEW_LIMIT * MAX_REVIEW_PAGES;
 const APPS: &str = "/v1/apps";
 const BUILDS: &str = "/v1/builds";
 const BUILD_INCLUDE: &str = "preReleaseVersion,buildBetaDetail,betaAppReviewSubmission";
 
 /// Polls the configured apps, or every visible app when none are configured.
 /// Never fails as a whole: apps and domains that could not be read are left out.
+/// Customer reviews are requested only when `poll_customer_reviews` is set.
 pub async fn poll_public_api(
     client: &ApiClient,
     configured_app_ids: &[String],
     tracked_unresolved_builds: &BTreeMap<String, Vec<String>>,
+    poll_customer_reviews: bool,
 ) -> ApiPollResult {
     poll_within(
         client,
         configured_app_ids,
         tracked_unresolved_builds,
+        poll_customer_reviews,
         APP_TIMEOUT,
     )
     .await
@@ -49,6 +59,7 @@ async fn poll_within(
     client: &ApiClient,
     configured: &[String],
     tracked: &BTreeMap<String, Vec<String>>,
+    poll_customer_reviews: bool,
     limit: Duration,
 ) -> ApiPollResult {
     let mut result = ApiPollResult::default();
@@ -83,16 +94,27 @@ async fn poll_within(
             },
         };
         let unresolved = tracked.get(&id).map(Vec::as_slice).unwrap_or_default();
-        let (versions, submissions, builds) = tokio::join!(
+        let (versions, submissions, builds, reviews) = tokio::join!(
             within(deadline, fetch_versions(client, &id)),
             within(deadline, fetch_submissions(client, &id)),
             within(deadline, fetch_builds(client, &id, unresolved)),
+            async {
+                if !poll_customer_reviews {
+                    return None;
+                }
+                Some(within(deadline, fetch_customer_reviews(client, &id)).await)
+            },
         );
         let mut halt = false;
+        let (customer_reviews, saturated) = reviews
+            .and_then(|reviews| settle(&id, "customer reviews", reviews, &mut halt))
+            .unzip();
         let poll = ApiAppPoll {
             versions: settle(&id, "versions", versions, &mut halt),
             submissions: settle(&id, "submissions", submissions, &mut halt),
             builds: settle(&id, "builds", builds, &mut halt),
+            customer_reviews,
+            customer_reviews_saturated: saturated.unwrap_or_default(),
         };
         result.apps.push(app);
         result.per_app.insert(id, poll);
@@ -275,6 +297,39 @@ async fn fetch_builds(
         builds.extend(found);
     }
     Ok(builds)
+}
+
+/// The most recent reviews, at most `REVIEW_WINDOW_SIZE`, and whether they filled
+/// that window, so that older ones may exist. Older pages stay unread by design,
+/// but a failure within the window drops the whole read.
+async fn fetch_customer_reviews(
+    client: &ApiClient,
+    app_id: &str,
+) -> Result<(Vec<CustomerReviewSnap>, bool)> {
+    let path = format!("{APPS}/{app_id}/customerReviews");
+    let limit = REVIEW_LIMIT.to_string();
+    let first = [("sort", "-createdDate"), ("limit", limit.as_str())];
+    let (mut reviews, mut row_count, mut bytes) = (Vec::new(), 0, 0);
+    let (mut target, mut query) = (path.clone(), first.as_slice());
+    let mut saturated = false;
+    for _ in 0..MAX_REVIEW_PAGES {
+        let page = read(client, &target, query, &mut bytes).await?;
+        // Skipped rows count too: they take up room in the window.
+        row_count += rows(&page)?.len();
+        reviews.extend(customer_review_snaps(&page, app_id)?);
+        let next = next_page(&page, &path)?;
+        let full = row_count >= REVIEW_WINDOW_SIZE;
+        saturated = full || next.is_some();
+        match next {
+            Some(next) if !full => target = next,
+            _ => break,
+        }
+        // The next link already carries the query.
+        query = &[];
+    }
+    // Apple may ignore the requested page size.
+    reviews.truncate(REVIEW_WINDOW_SIZE);
+    Ok((reviews, saturated))
 }
 
 #[cfg(test)]

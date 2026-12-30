@@ -115,7 +115,10 @@ async fn poll(server: &Server, config: &NotifyConfig, state: &state::NotifyState
     let api = match &server.api {
         Some(client) => {
             let unresolved = state.unresolved_build_ids();
-            Some(poll_api::poll_public_api(client, &config.app_ids, &unresolved).await)
+            let poll_reviews = config.events.allows(EventKind::CustomerReview);
+            Some(
+                poll_api::poll_public_api(client, &config.app_ids, &unresolved, poll_reviews).await,
+            )
         }
         None => None,
     };

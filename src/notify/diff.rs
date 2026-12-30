@@ -5,13 +5,17 @@
 use super::{
     config::NotifyConfig,
     model::{
-        AppMeta, BuildSnap, EventKind, MAX_APPS, MAX_EXCERPT_CHARS, NotifyEvent, PollBundle,
-        ReviewerAuthOutcome, ReviewerMessageSnap, SubmissionSnap, VersionSnap,
-        html_to_plain_excerpt,
+        AppMeta, BuildSnap, CustomerReviewSnap, EventKind, MAX_APPS, MAX_EXCERPT_CHARS,
+        MAX_REVIEW_TITLE_CHARS, NotifyEvent, PollBundle, ReviewerAuthOutcome, ReviewerMessageSnap,
+        SubmissionSnap, VersionSnap, html_to_plain_excerpt, plain_text_excerpt,
     },
     rules::StatusDomain,
-    state::{AppState, MessageBaselineEntry, NotifyState, OutboxItem, ReviewerAuthState},
+    state::{
+        AppState, CustomerReviewBaselineEntry, MessageBaselineEntry, NotifyState, OutboxItem,
+        ReviewerAuthState, parse_date,
+    },
 };
+use chrono::{DateTime, Utc};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -54,6 +58,13 @@ pub fn apply_poll(
         }
         batches.push((Some((*app_id).to_owned()), events));
     }
+    // Reviews are not read while the event is off, so a kept baseline would report everything
+    // missed in between once it is on again. A failed read while it is on keeps the baseline.
+    if !config.events.allows(EventKind::CustomerReview) {
+        for app in state.apps.values_mut() {
+            dirty |= app.forget_customer_reviews();
+        }
+    }
     dirty |= forget_stale_apps(state, |id| polled.contains_key(id));
 
     if let Some(reviewer) = &poll.reviewer {
@@ -85,6 +96,8 @@ struct AppReads<'a> {
     submissions: Option<&'a [SubmissionSnap]>,
     builds: Option<&'a [BuildSnap]>,
     messages: Option<&'a [ReviewerMessageSnap]>,
+    /// With whether the read filled its window.
+    customer_reviews: Option<(&'a [CustomerReviewSnap], bool)>,
 }
 
 fn polled_apps(poll: &PollBundle) -> BTreeMap<&str, AppReads<'_>> {
@@ -102,13 +115,19 @@ fn polled_apps(poll: &PollBundle) -> BTreeMap<&str, AppReads<'_>> {
     }
     if let Some(api) = &poll.api {
         for (id, app) in &api.per_app {
-            if app.versions.is_none() && app.submissions.is_none() && app.builds.is_none() {
+            if app.versions.is_none()
+                && app.submissions.is_none()
+                && app.builds.is_none()
+                && app.customer_reviews.is_none()
+            {
                 continue;
             }
             let reads = apps.entry(id).or_default();
             reads.versions = app.versions.as_deref().or(reads.versions);
             reads.submissions = app.submissions.as_deref().or(reads.submissions);
             reads.builds = app.builds.as_deref();
+            let saturated = app.customer_reviews_saturated;
+            reads.customer_reviews = app.customer_reviews.as_deref().map(|r| (r, saturated));
         }
     }
     let reviewer = poll.reviewer.iter().flat_map(|reviewer| &reviewer.apps);
@@ -156,6 +175,10 @@ fn diff_app(app: &mut AppState, reads: &AppReads<'_>, config: &NotifyConfig) -> 
             &mut events,
             |message, known| diff_message(message, known, config.include_message_body),
         );
+    }
+    if let Some((live, saturated)) = reads.customer_reviews {
+        let include_body = config.include_message_body;
+        diff_customer_reviews(app, live, saturated, include_body, &mut events);
     }
     events
 }
@@ -292,6 +315,120 @@ fn diff_message(
     (next, event)
 }
 
+fn diff_customer_reviews(
+    app: &mut AppState,
+    live: &[CustomerReviewSnap],
+    live_saturated: bool,
+    include_body: bool,
+    events: &mut Vec<NotifyEvent>,
+) {
+    let initial = app.customer_reviews.is_none();
+    let was_saturated = !initial && app.customer_reviews_saturated;
+    app.customer_reviews_saturated = was_saturated || live_saturated;
+    let items = app.customer_reviews.get_or_insert_default();
+    // A poll reads only the newest reviews. Once that window was full, deleting a review moves an
+    // older one into it, which is unknown but not new. Before that the baseline knows every review,
+    // so an old date only means that Apple published the review late. The number of known reviews
+    // cannot tell the two apart, because overlapping pages fill the window with fewer.
+    let floor = was_saturated
+        .then(|| {
+            let dates = items.values().map(|known| known.created_date.as_deref());
+            dates.filter_map(parse_date).min()
+        })
+        .flatten();
+    let mut listed = BTreeSet::new();
+    for review in live {
+        // Overlapping pages can repeat a review; the first copy counts.
+        if !listed.insert(review.id.as_str()) {
+            continue;
+        }
+        let known = items.get(&review.id);
+        let next = CustomerReviewBaselineEntry {
+            rating: review.rating,
+            fingerprint: review_fingerprint(review),
+            created_date: or_known(&review.created_date, known.map(|k| &k.created_date)),
+        };
+        let changed = match known {
+            Some(known) => known.fingerprint != next.fingerprint,
+            None => {
+                let created = parse_date(next.created_date.as_deref());
+                created
+                    .zip(floor)
+                    .is_none_or(|(created, floor)| created >= floor)
+            }
+        };
+        if changed && !initial {
+            let previous_rating = known.map(|k| k.rating);
+            events.push(customer_review_event(
+                review,
+                &next,
+                previous_rating,
+                include_body,
+            ));
+        }
+        items.insert(review.id.clone(), next);
+    }
+    evict_oldest_reviews(items, &listed);
+}
+
+/// Oldest first, so that an evicted review that is listed again is below the floor. An undated
+/// one sorts newest because the floor cannot recognize it.
+fn evict_oldest_reviews(
+    items: &mut BTreeMap<String, CustomerReviewBaselineEntry>,
+    listed: &BTreeSet<&str>,
+) {
+    let excess = items.len().saturating_sub(MAX_ITEMS_PER_DOMAIN);
+    if excess == 0 {
+        return;
+    }
+    let mut order: Vec<_> = items
+        .iter()
+        .filter(|(id, _)| !listed.contains(id.as_str()))
+        .map(|(id, review)| {
+            let created = parse_date(review.created_date.as_deref());
+            (created.unwrap_or(DateTime::<Utc>::MAX_UTC), id.clone())
+        })
+        .collect();
+    order.sort();
+    for (_, id) in order.into_iter().take(excess) {
+        items.remove(&id);
+    }
+}
+
+fn review_fingerprint(review: &CustomerReviewSnap) -> String {
+    let mut digest = Sha256::new();
+    digest.update(review.rating.to_string());
+    digest.update([0]);
+    digest.update(review.title.as_deref().unwrap_or_default());
+    digest.update([0]);
+    digest.update(review.body.as_deref().unwrap_or_default());
+    hex::encode(digest.finalize())
+}
+
+fn customer_review_event(
+    review: &CustomerReviewSnap,
+    entry: &CustomerReviewBaselineEntry,
+    previous_rating: Option<u8>,
+    include_body: bool,
+) -> NotifyEvent {
+    let excerpt = |text: &Option<String>, max_chars| {
+        text.as_deref()
+            .filter(|_| include_body)
+            .map(|text| plain_text_excerpt(text, max_chars))
+            .filter(|excerpt| !excerpt.is_empty())
+    };
+    NotifyEvent::CustomerReview {
+        review_id: review.id.clone(),
+        rating: review.rating,
+        previous_rating,
+        territory: review.territory.clone(),
+        created_date: entry.created_date.clone(),
+        fingerprint: entry.fingerprint.clone(),
+        title_excerpt: excerpt(&review.title, MAX_REVIEW_TITLE_CHARS),
+        body_excerpt: excerpt(&review.body, MAX_EXCERPT_CHARS),
+    }
+}
+
 /// Alerts once per session generation until a live read succeeds. A filtered-out alert is not
 /// latched, so enabling the event later still reports an ongoing problem.
 fn diff_auth(
@@ -358,7 +495,12 @@ fn enqueue(
     let app = app_id.as_ref().and_then(|id| state.apps.get(id));
     let app_name = app.and_then(|app| app.name.clone());
     let bundle_id = app.and_then(|app| app.bundle_id.clone());
-    events.retain(|event| config.allows_event(bundle_id.as_deref(), event));
+    let dedup_key = |event: &NotifyEvent| event.outbox_dedup_key(app_id.as_deref());
+    let mut batch = BTreeSet::new();
+    events.retain(|event| {
+        config.allows_event(bundle_id.as_deref(), event)
+            && dedup_key(event).is_none_or(|key| batch.insert(key))
+    });
     if events.is_empty() {
         return 0;
     }
@@ -366,7 +508,28 @@ fn enqueue(
         events.sort_by_key(|event| !event.kind().is_important());
         events.truncate(MAX_EVENTS_PER_ITEM);
     }
+    let mut enqueued = 0;
     for destination in &config.destinations {
+        // The last revision of a review that waits for this destination is not queued again. An
+        // earlier one is, because a review edited back must not end on the revision in between.
+        let mut latest: BTreeMap<String, String> = BTreeMap::new();
+        let waiting = state
+            .outbox
+            .iter()
+            .filter(|item| item.dest_hash == destination.hash && item.app_id == app_id);
+        for event in waiting.flat_map(|item| &item.events) {
+            if let Some((id, key)) = event.customer_review_id().zip(dedup_key(event)) {
+                latest.insert(id.to_owned(), key);
+            }
+        }
+        let mut events = events.clone();
+        events.retain(|event| {
+            let last = event.customer_review_id().and_then(|id| latest.get(id));
+            last.is_none_or(|last| dedup_key(event).as_ref() != Some(last))
+        });
+        if events.is_empty() {
+            continue;
+        }
         state.outbox.push(OutboxItem {
             delivery_id: uuid::Uuid::new_v4().to_string(),
             dest_hash: destination.hash.clone(),
@@ -374,13 +537,14 @@ fn enqueue(
             app_id: app_id.clone(),
             app_name: app_name.clone(),
             bundle_id: bundle_id.clone(),
-            events: events.clone(),
+            events,
             created_at: now,
             attempts: 0,
             next_attempt_at: now,
         });
+        enqueued += 1;
     }
-    config.destinations.len()
+    enqueued
 }
 
 #[cfg(test)]

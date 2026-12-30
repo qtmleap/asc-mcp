@@ -212,6 +212,20 @@ fn event_presets_and_custom_lists() {
     assert!(with_slack(&[(EVENTS, "some")]).is_err());
 }
 
+#[test]
+fn customer_reviews_are_in_both_presets_and_can_be_selected_alone() {
+    let kind = EventKind::CustomerReview;
+    assert!(with_slack(&[]).unwrap().events.allows(kind));
+    for mode in ["important", "all"] {
+        let config = with_slack(&[(EVENTS, mode)]).unwrap();
+        assert!(config.events.allows(kind), "{mode}");
+    }
+    let custom = |names| with_slack(&[(EVENTS, "custom"), (CUSTOM_EVENTS, names)]).unwrap();
+    let only = custom("customer_review").events;
+    assert_eq!(only, EventFilter(BTreeSet::from([kind])));
+    assert!(!custom("reviewer_message").events.allows(kind));
+}
+
 fn build(to_state: &str, expired: bool) -> NotifyEvent {
     NotifyEvent::BuildProcessing {
         kind: EventKind::BuildProcessed,

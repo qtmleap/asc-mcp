@@ -194,7 +194,7 @@ fn an_app_rule_works_without_global_rules() {
 }
 
 #[test]
-fn reviewer_events_are_never_governed_by_a_rule() {
+fn reviewer_and_customer_review_events_are_never_governed_by_a_rule() {
     let message = NotifyEvent::ReviewerMessage {
         message_id: "m".into(),
         thread_id: "t".into(),
@@ -204,12 +204,23 @@ fn reviewer_events_are_never_governed_by_a_rule() {
         body_excerpt: None,
     };
     let auth = NotifyEvent::ReviewerAuthRequired { reason: None };
+    let review = NotifyEvent::CustomerReview {
+        review_id: "r".into(),
+        rating: 1,
+        previous_rating: None,
+        territory: None,
+        created_date: None,
+        fingerprint: "f".into(),
+        title_excerpt: None,
+        body_excerpt: None,
+    };
     for statuses in ["[]", "['*']"] {
         let rules = parse(&format!(
             "notifications: {{ testflight: {{ statuses: {statuses} }}, app_store: {{ statuses: {statuses} }} }}"
         ));
         assert_eq!(rules.allows_event(APP, &message), None);
         assert_eq!(rules.allows_event(APP, &auth), None);
+        assert_eq!(rules.allows_event(APP, &review), None);
     }
 }
 

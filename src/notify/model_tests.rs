@@ -27,7 +27,8 @@ fn event_names_round_trip_and_match_the_stored_form() {
         assert_eq!(serde_json::to_value(kind).unwrap(), kind.as_str());
     }
     assert_eq!(EventKind::BuildExpired.as_str(), "build_expired");
-    assert_eq!(EventFilter::all().0.len(), 10);
+    assert_eq!(EventKind::CustomerReview.as_str(), "customer_review");
+    assert_eq!(EventFilter::all().0.len(), 11);
     assert_eq!(EventKind::parse("Beta_Distribution"), None);
     assert_eq!(EventKind::parse(""), None);
 }
@@ -44,7 +45,8 @@ fn important_preset_leaves_out_routine_events() {
         assert!(EventFilter::all().allows(routine));
     }
     assert!(important.allows(EventKind::BetaDistribution));
-    assert_eq!(important.0.len(), 7);
+    assert!(important.allows(EventKind::CustomerReview));
+    assert_eq!(important.0.len(), 8);
 }
 
 #[test]
@@ -112,6 +114,62 @@ fn strip_body_removes_only_the_excerpt() {
     let mut event = message(Some("text".into()));
     event.strip_body();
     assert_eq!(event, message(None));
+}
+
+fn customer_review(previous_rating: Option<u8>, fingerprint: &str) -> NotifyEvent {
+    NotifyEvent::CustomerReview {
+        review_id: "r1".into(),
+        rating: 4,
+        previous_rating,
+        territory: Some("JPN".into()),
+        created_date: Some("2026-01-01T00:00:00Z".into()),
+        fingerprint: fingerprint.into(),
+        title_excerpt: Some("title".into()),
+        body_excerpt: Some("body".into()),
+    }
+}
+
+#[test]
+fn customer_review_event_has_its_kind_and_stored_shape() {
+    let event = customer_review(Some(1), "f1");
+    assert_eq!(event.kind(), EventKind::CustomerReview);
+    let stored = serde_json::to_value(&event).unwrap();
+    assert_eq!(stored["type"], "customer_review");
+    assert_eq!(stored["previous_rating"], 1);
+    assert_eq!(
+        serde_json::from_value::<NotifyEvent>(stored).unwrap(),
+        event
+    );
+}
+
+#[test]
+fn strip_body_removes_both_customer_review_excerpts() {
+    let mut event = customer_review(None, "f1");
+    event.strip_body();
+    let mut expected = serde_json::to_value(customer_review(None, "f1")).unwrap();
+    expected["title_excerpt"] = json!(null);
+    expected["body_excerpt"] = json!(null);
+    assert_eq!(serde_json::to_value(event).unwrap(), expected);
+}
+
+#[test]
+fn outbox_dedup_key_separates_apps_changes_and_revisions() {
+    let key = |previous, fingerprint| {
+        customer_review(previous, fingerprint)
+            .outbox_dedup_key(Some("7"))
+            .unwrap()
+    };
+    assert_eq!(key(None, "f1"), "customer_review:7:r1:new:f1");
+    assert_eq!(key(Some(1), "f1"), "customer_review:7:r1:edit:f1");
+    // The rating before the edit does not make it a different revision.
+    assert_eq!(key(Some(2), "f1"), key(Some(1), "f1"));
+    assert_ne!(key(Some(1), "f2"), key(Some(1), "f1"));
+    let other_app = customer_review(None, "f1").outbox_dedup_key(Some("8"));
+    assert_ne!(other_app, Some(key(None, "f1")));
+    let auth = NotifyEvent::ReviewerAuthRequired { reason: None };
+    assert_eq!(auth.outbox_dedup_key(Some("7")), None);
+    assert_eq!(auth.customer_review_id(), None);
+    assert_eq!(customer_review(None, "f1").customer_review_id(), Some("r1"));
 }
 
 #[test]
@@ -194,4 +252,28 @@ fn excerpt_redacts_secrets_before_it_is_cut() {
     assert_eq!(text, "key [REDACTED by asc-mcp] end");
     let cut = html_to_plain_excerpt("key model-test-secret-value end", 12);
     assert!(!cut.contains("model-test"), "{cut}");
+}
+
+#[test]
+fn plain_excerpt_cleans_text_without_reading_it_as_markup() {
+    for (raw, expected) in [
+        ("  Great\n\n\tapp \u{3000} ", "Great app"),
+        ("1 < 2 & <b>x</b> &amp;", "1 < 2 & <b>x</b> &amp;"),
+        ("safe\u{202E}evil\u{0}\u{7}\u{2066}", "safeevil"),
+        (" \u{200F} ", ""),
+        ("", ""),
+    ] {
+        assert_eq!(plain_text_excerpt(raw, 500), expected, "{raw:?}");
+    }
+    assert_eq!(plain_text_excerpt("とても良い", 5), "とても良い");
+    assert_eq!(plain_text_excerpt("とても良いです", 5), "とても良…");
+}
+
+#[test]
+fn plain_excerpt_redacts_secrets_before_it_is_cut() {
+    crate::output::remember("model-plain-secret-value");
+    let text = plain_text_excerpt("key model-plain-\u{202E}secret-value end", 500);
+    assert_eq!(text, "key [REDACTED by asc-mcp] end");
+    let cut = plain_text_excerpt("key model-plain-secret-value end", 12);
+    assert!(!cut.contains("model-plain"), "{cut}");
 }

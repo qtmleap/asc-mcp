@@ -84,6 +84,7 @@ notifications.
 | `beta_review` | yes | yes | External TestFlight beta review state changes |
 | `beta_distribution` | yes | yes | Internal or external TestFlight distribution state changes |
 | `reviewer_auth_required` | yes | yes | The reviewer session needs your attention |
+| `customer_review` | yes | yes | A new or edited App Store customer review |
 
 For a custom selection:
 
@@ -107,7 +108,7 @@ the App Store version state for the outcome.
 
 What you can receive depends on the configured credentials:
 
-- Build, beta review and beta distribution events need API credentials.
+- Build, beta review, beta distribution and customer review events need API credentials.
 - App Review messages and reviewer session alerts need a reviewer session.
 - With only a reviewer session, version and submission states are read through that session.
 
@@ -149,8 +150,9 @@ Each status change is checked against the first `statuses` value that is set:
 
 A list or `'*'` **replaces** `ASC_NOTIFY_EVENTS` for that domain, in both directions: it can send
 statuses the environment excludes, and it drops unlisted ones, including `EXPIRED` even if
-`build_expired` is selected. `reviewer_message` and `reviewer_auth_required` are not status events
-and always follow `ASC_NOTIFY_EVENTS`.
+`build_expired` is selected. `reviewer_message`, `reviewer_auth_required` and `customer_review` are
+not status events: `notifications.yaml` neither selects nor mutes them, and they always follow
+`ASC_NOTIFY_EVENTS`.
 
 Entries under `apps` do not change [which apps are watched](#app-scope). If an app's bundle ID is not
 known, its override cannot match and the global and environment settings apply.
@@ -211,13 +213,22 @@ position or section, never file contents. An empty or comments-only file changes
 
 ## What polling does and does not report
 
-- Each app keeps a separate baseline for versions, submissions, builds and reviewer messages. Each
-  is recorded silently after its first complete read. A failed or partial read leaves it unchanged.
+- Each app keeps a separate baseline for versions, submissions, builds, reviewer messages and
+  customer reviews. Each is recorded silently after its first complete read, so upgrading does not
+  announce existing reviews. A failed or partial read leaves it unchanged.
 - Changes you filtered out still update the baseline, so selecting them later does not replay them.
 - Only differences between successful polls are visible. A state that appears and disappears
   between two polls is not reported.
 - Build polling covers the 50 most recently uploaded builds per app and follows up on a bounded set
   of tracked, unfinished builds.
+- Customer review polling covers the 100 most recently created reviews per app, in at most two
+  requests of 50. An edit to an older review is not reported, and neither are new reviews pushed
+  past the newest 100 between two polls.
+- A review is reported again when its rating, title or body changes. Developer responses are not
+  reported.
+- A review that Apple returns in an unreadable form is skipped and logged without its content.
+- If `customer_review` is not selected, no customer review requests are made, and its baseline is
+  cleared so re-enabling it later seeds silently without replaying missed reviews.
 - This is not an uptime monitor. Apple API failures do not produce a notification.
 - Each poll makes several requests per app. Lengthen the interval or list fewer apps if that is too
   much for your Apple rate limit.
@@ -265,12 +276,19 @@ Notification polling only reads. It never replies to Apple and does not change w
 ## Privacy and security
 
 Notifications leave your machine. They can contain app names, bundle IDs, resource IDs, version and
-build numbers, states and rejection codes. Anyone with access to the channel can read them.
+build numbers, states and rejection codes, and for customer reviews the star rating, earlier rating
+and territory. Anyone with access to the channel can read them.
 
 **Message text is excluded by default.** `ASC_NOTIFY_INCLUDE_MESSAGE_BODY=true` adds a plain-text
 excerpt of up to 500 characters from Apple's message, and keeps it in the outbox until delivery ends.
 The current setting is checked again before every send: after you set it to `false` and restart,
 pending retries go out without the excerpt. Messages already posted are not removed.
+
+The same setting covers customer reviews. By default neither their title nor their body is sent.
+When enabled, both are added as one sanitized plain-text excerpt of up to 500 characters (the title
+is limited to 120 first), with secrets redacted and mentions, links and markup neutralized. Reviewer
+nicknames are never included. The state file keeps only a rating, a date and a fingerprint for each
+review; review text is stored only in pending outbox items while the setting is enabled.
 
 Only these webhook URL forms are accepted, with no port, user information, query string or fragment:
 

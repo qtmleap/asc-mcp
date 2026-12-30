@@ -1,6 +1,6 @@
 //! Strict projection of API resources. Unreadable data is an error, so the
 //! caller drops the whole domain instead of reporting a wrong state.
-use crate::notify::model::{AppMeta, BuildSnap, SubmissionSnap, VersionSnap};
+use crate::notify::model::{AppMeta, BuildSnap, CustomerReviewSnap, SubmissionSnap, VersionSnap};
 use anyhow::{Context, Result, bail};
 use chrono::{DateTime, SecondsFormat, Utc};
 use serde_json::Value;
@@ -79,9 +79,45 @@ pub(super) fn build_snaps(page: &Value, app_id: &str) -> Result<Vec<BuildSnap>> 
         .collect()
 }
 
+/// Unlike the other domains, one malformed review is skipped, so that it cannot silence all
+/// others. A page about another app or without any valid review is still an error.
+pub(super) fn customer_review_snaps(page: &Value, app_id: &str) -> Result<Vec<CustomerReviewSnap>> {
+    let rows = rows(page)?;
+    let mut reviews = Vec::with_capacity(rows.len());
+    for row in rows {
+        in_app(row, app_id)?;
+        match customer_review_snap(row) {
+            Ok(review) => reviews.push(review),
+            // Fixed text: a review is untrusted and must not reach the log.
+            Err(_) => {
+                eprintln!("asc-mcp notify: skipped malformed customer review for app {app_id}");
+            }
+        }
+    }
+    if reviews.is_empty() && !rows.is_empty() {
+        bail!("API response contains no valid customerReviews resources");
+    }
+    Ok(reviews)
+}
+
+fn customer_review_snap(row: &Value) -> Result<CustomerReviewSnap> {
+    Ok(CustomerReviewSnap {
+        id: resource_id(row, "customerReviews")?,
+        rating: row["attributes"]["rating"]
+            .as_u64()
+            .and_then(|rating| u8::try_from(rating).ok())
+            .filter(|rating| (1..=5).contains(rating))
+            .context("rating is not readable")?,
+        title: text(row, "title")?,
+        body: text(row, "body")?,
+        territory: text(row, "territory")?,
+        created_date: text(row, "createdDate")?.map(|d| utc(&d)).transpose()?,
+    })
+}
+
 /// Apple's offsets vary; one offset makes the dates comparable as text.
 fn utc(date: &str) -> Result<String> {
-    let date = DateTime::parse_from_rfc3339(date).context("uploadedDate is not readable")?;
+    let date = DateTime::parse_from_rfc3339(date).context("a date is not readable")?;
     Ok(date
         .with_timezone(&Utc)
         .to_rfc3339_opts(SecondsFormat::AutoSi, true))
