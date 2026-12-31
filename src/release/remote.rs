@@ -3,23 +3,28 @@ use crate::{api_tools::resource_segment, client::ApiClient};
 use anyhow::{Result, anyhow, bail};
 use serde_json::{Value, json};
 
-const PENDING: &str = "PENDING_DEVELOPER_RELEASE";
+pub const PENDING: &str = "PENDING_DEVELOPER_RELEASE";
+const INCLUDE: &str = "app,build";
 /// Apple's `Platform` values for an App Store version.
 const PLATFORMS: &[&str] = &["IOS", "MAC_OS", "TV_OS", "VISION_OS"];
 
 pub async fn fetch(client: &ApiClient, version_id: &str) -> Result<Value> {
+    fetch_with(client, version_id, INCLUDE).await
+}
+
+pub async fn fetch_with(client: &ApiClient, version_id: &str, include: &str) -> Result<Value> {
     let path = format!("/v1/appStoreVersions/{}", resource_segment(version_id)?);
     client
         .request(
             "GET",
             &path,
-            vec![("include".to_string(), "app,build".to_string())],
+            vec![("include".to_string(), include.to_string())],
             None,
         )
         .await
 }
 
-fn text<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
+pub fn text<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
     value.get(key).and_then(Value::as_str)
 }
 
@@ -45,11 +50,14 @@ fn state(attributes: &Value) -> Result<String> {
     }
 }
 
+fn is_version(data: &Value, version_id: &str) -> bool {
+    text(data, "type") == Some("appStoreVersions") && text(data, "id") == Some(version_id)
+}
+
 pub fn validate(body: &Value, target: &Target) -> Result<String> {
     let data = &body["data"];
     let attributes = &data["attributes"];
-    if text(data, "type") != Some("appStoreVersions")
-        || text(data, "id") != Some(&target.version_id)
+    if !is_version(data, &target.version_id)
         || !text(attributes, "platform").is_some_and(|platform| PLATFORMS.contains(&platform))
         || text(attributes, "releaseType") != Some("MANUAL")
         || text(attributes, "versionString") != Some(&target.expected_version_string)
@@ -68,11 +76,17 @@ pub fn validate(body: &Value, target: &Target) -> Result<String> {
     Ok(current)
 }
 
-pub fn observed_state(body: &Value) -> Option<String> {
-    let attributes = &body["data"]["attributes"];
-    text(attributes, "appVersionState")
-        .or_else(|| text(attributes, "appStoreState"))
-        .map(str::to_string)
+/// The state of this version, or the code of why it is not known. The state is
+/// not limited to the pending one, but it must be unambiguous.
+pub type Observation = Result<String, String>;
+
+pub fn observation(body: Result<Value>, version_id: &str) -> Observation {
+    let body = body.map_err(|_| "read_failed")?;
+    let data = &body["data"];
+    if !is_version(data, version_id) {
+        return Err("release_target_mismatch".to_string());
+    }
+    state(&data["attributes"]).map_err(|error| error.to_string())
 }
 
 fn request_id(value: &Value) -> Option<String> {

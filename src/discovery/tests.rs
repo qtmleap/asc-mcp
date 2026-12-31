@@ -82,6 +82,7 @@ fn malformed_settings_stop_startup() {
         "reply_app_review_message",
         "create_app_group",
         "release_app_store_version",
+        "cancel_app_store_version_release",
         "sync_fastlane_match",
         "signing",
     ] {
@@ -143,7 +144,12 @@ fn hand_written_tool_lists_name_real_tools() {
         .chain(apps::BY_ARGUMENTS)
     {
         let exists = optional.contains(listed)
-            || (cfg!(not(unix)) && *listed == "release_app_store_version")
+            || (cfg!(not(unix))
+                && [
+                    "release_app_store_version",
+                    "cancel_app_store_version_release",
+                ]
+                .contains(listed))
             || all.iter().any(|tool| name(tool) == *listed);
         assert!(exists, "{listed}");
     }

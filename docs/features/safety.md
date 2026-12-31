@@ -13,7 +13,7 @@ Eight tools reach customers, testers, team members or App Review. Each needs a p
 | `create_app_availability` | App, current territories, territories added or no longer listed |
 | `set_app_price_schedule` | App, current manual prices, customer price of each new price point |
 
-`release_app_store_version` and the App Group, App Privacy and signing tools have their own confirmation and are
+`release_app_store_version`, `cancel_app_store_version_release` and the App Group, App Privacy and signing tools have their own confirmation and are
 not changed here.
 
 ## Use

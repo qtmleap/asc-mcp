@@ -139,7 +139,8 @@ These tools preview by default. A call without `dry_run: false` only reads:
 Tokens work once, last 15 minutes and are lost when the server restarts. If the
 arguments or the remote state changed, the call is refused: preview again and show
 the new result. App Groups, the memory limit, App Privacy, `apply_metadata_plan` and
-[`release_app_store_version`](manual-release.md) have their own confirmation steps.
+[`release_app_store_version` and `cancel_app_store_version_release`](manual-release.md) have their own
+confirmation steps.
 Details: [write previews](features/safety.md).
 
 **`sync_fastlane_match` is an exception**: its `dry_run` defaults to `false`, so a plain call
@@ -484,7 +485,10 @@ complete it with `update_beta_app_review_detail` (`detail_id`), then call
    confirm it. If a draft submission already exists, use `add_review_submission_item` and
    `submit_review_submission` instead.
 7. Read back with `get_review_submission_context` (`app_id`, `review_submission_id`).
-8. For a manual release after approval, follow [manual-release.md](manual-release.md).
+8. For a manual release after approval, follow [manual-release.md](manual-release.md). To replace the build of an
+   approved version that is still in `PENDING_DEVELOPER_RELEASE`, first
+   [cancel the held release](manual-release.md#cancel-a-held-release) with `cancel_app_store_version_release`. This
+   gives up the approval, so get the operator's consent. `cancel_review_submission` is for versions still in review.
 
 ## Subscriptions and prices
 

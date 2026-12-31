@@ -40,6 +40,10 @@ fn everyday_tasks_find_the_expected_tool_in_the_first_five() {
             "release the approved version to the App Store",
             "release_app_store_version",
         ),
+        (
+            "cancel the pending release of an approved version",
+            "cancel_app_store_version_release",
+        ),
         ("start a phased release", "create_phased_release"),
         (
             "update the version description and keywords",

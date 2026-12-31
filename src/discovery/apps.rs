@@ -16,6 +16,7 @@ pub(super) const BOUND: &[&str] = &[
     "get_app_usage_report",
     "get_app_crash_report",
     "release_app_store_version",
+    "cancel_app_store_version_release",
     "get_app_review_status",
     "get_app_rejection_details",
     "get_legacy_reviewer_context",

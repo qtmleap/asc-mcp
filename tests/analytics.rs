@@ -227,7 +227,7 @@ async fn tools_are_listed_read_only_with_app_id_required_and_legacy_catalogue_ke
             + asc_mcp::provisioning::TOOLS_COUNT
             + 1
             + asc_mcp::notary::TOOLS_COUNT
-            + usize::from(cfg!(unix))
+            + 2 * usize::from(cfg!(unix))
             + asc_mcp::expansion::tools().len()
     );
     for name in ["get_app_usage_report", "get_app_crash_report"] {

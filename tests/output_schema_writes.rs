@@ -1,5 +1,6 @@
 //! `outputSchema` against every outcome of the previewed writes. Loopback
 //! mocks only.
+mod cancel_common;
 mod output_schema_common;
 mod release_common;
 mod safety_common;
@@ -90,6 +91,33 @@ async fn release_outcomes_match() {
     assert_eq!(released["status"], "release_request_created");
     let recorded = check(release_common::preview_args()).await;
     assert_eq!(recorded["status"], "release_attempt_recorded");
+}
+
+#[tokio::test]
+async fn release_cancellation_outcomes_match() {
+    use asc_mcp::release::cancel;
+    for (status, expected) in [(204, "release_cancel_accepted"), (500, "outcome_unknown")] {
+        let mock = MockServer::start_async().await;
+        cancel_common::get(&mock, cancel_common::held()).await;
+        cancel_common::delete(&mock, status).await;
+        let server = server(&mock);
+        let client = cancel_common::client(&mock);
+        let root = tempfile::tempdir().unwrap();
+        let check = async |args: Value| {
+            let data = cancel::call(&client, root.path(), &args).await.unwrap();
+            let result = output::render(cancel::NAME, &Default::default(), data);
+            let structured = result["structuredContent"].clone();
+            assert_matches(&server, cancel::NAME, &structured);
+            structured
+        };
+        let prepared = check(cancel_common::preview_args()).await;
+        assert_eq!(prepared["status"], "prepared", "{prepared}");
+        let token = prepared["confirmation_token"].as_str().unwrap();
+        let done = check(cancel_common::confirm_args(token)).await;
+        assert_eq!(done["status"], expected, "{done}");
+        let recorded = check(cancel_common::preview_args()).await;
+        assert_eq!(recorded["status"], "release_cancel_attempt_recorded");
+    }
 }
 
 #[tokio::test]

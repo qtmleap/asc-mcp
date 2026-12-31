@@ -18,7 +18,7 @@ Upgrading an existing client? Check the [argument and workflow changes](docs/fea
 
 | Area | You can | Needs |
 | --- | --- | --- |
-| **App Store release** | Create and schedule versions, select a build, [check readiness](docs/features/readiness.md), submit for review, manage submission items, [release an approved version](docs/manual-release.md), phased release | API key |
+| **App Store release** | Create and schedule versions, select a build, [check readiness](docs/features/readiness.md), submit for review, manage submission items, [release an approved version or cancel its pending release](docs/manual-release.md), phased release | API key |
 | **Store page** | [Edit text in many locales](docs/features/metadata.md) with a plan and diff, screenshots, app previews, custom product pages, experiments, in-app events, App Clips, nominations | API key |
 | **TestFlight** | Upload builds, [manage groups and testers](docs/features/beta.md), export compliance, beta review, expire a build, feedback and usage | API key |
 | **App Review conversations** | [Read rejections and Apple's messages](docs/rust-reviewer.md), [monitor apps, download attachments, get an action plan](docs/features/reviews.md), send a verified reply | Reviewer session |
