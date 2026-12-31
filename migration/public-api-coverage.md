@@ -10,6 +10,8 @@ available; runtime validation reports legacy arguments which had no implementati
 catalogue and request fixtures. It is exposed with configured API credentials on
 Unix hosts and uses a separate preview, fresh target verification and durable
 attempt guard. See [manual release](../docs/manual-release.md).
+`cancel_app_store_version_release` is a second native addition with the same
+exposure and its own confirmation.
 
 ## Offline compatibility evidence
 
@@ -32,7 +34,7 @@ the four provisioning tools (`create_bundle_id`, `create_profile`, `get_profile`
 `delete_profile`), `upload_build`, the five Apple Notary API v2 tools
 (`submit_notarization`, `list_notarizations`, `get_notarization_status`,
 `get_notarization_log`, `staple_notarization`), and, on Unix hosts,
-`release_app_store_version`.
+`release_app_store_version` and `cancel_app_store_version_release`.
 These are outside the 367-tool catalogue and the Go request fixtures.
 
 `migration/export.sh`, run in a separate checkout of the recorded Go revision, installs a temporary, build-tagged capture client and runs

@@ -12,6 +12,9 @@ under `## [Unreleased]` until a release is cut.
 ## [Unreleased]
 
 ### Added
+- `cancel_app_store_version_release` cancels the pending manual release of an approved version (Developer Reject)
+  after a preview and a single-use token. The approval is lost and the version needs a new review; see
+  [manual release](docs/manual-release.md#cancel-a-held-release).
 - `create_screenshot_set`, the `list_screenshot_sets` filter and `create_merchandising_asset_set` accept
   `APP_IPHONE_DUO`. Readiness treats iPhone Duo screenshots as optional.
 

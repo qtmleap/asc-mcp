@@ -57,7 +57,7 @@ useful, has a workaround. P3: on demand.
 | Surface | Credential | Tools |
 | --- | --- | --- |
 | Public catalogue | Team API key | 367 (356 legacy names plus 11 native) |
-| API extras | Team API key | `create_bundle_id`, `create_profile`, `get_profile`, `delete_profile`, `upload_build`, five notary tools, `release_app_store_version` (Unix) |
+| API extras | Team API key | `create_bundle_id`, `create_profile`, `get_profile`, `delete_profile`, `upload_build`, five notary tools, `release_app_store_version` and `cancel_app_store_version_release` (Unix) |
 | Reviewer and App Privacy | Apple ID web session | 21 |
 | Developer Portal | Reviewer or dedicated Apple ID session, opt-in | 7, plus `enable_increased_memory_limit` when a target is pinned |
 

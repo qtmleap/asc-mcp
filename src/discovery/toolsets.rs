@@ -390,6 +390,7 @@ pub fn is_known(name: &str) -> bool {
             }
             names.insert(uploads::UPLOAD_BUILD_NAME.into());
             names.insert(release::NAME.into());
+            names.insert(release::cancel::NAME.into());
             names
         })
         .contains(name)

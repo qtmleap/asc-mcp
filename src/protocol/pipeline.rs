@@ -141,6 +141,7 @@ impl Server {
         }
         if cfg!(unix) && self.api.is_some() {
             tools.push(release::tool());
+            tools.push(release::cancel::tool());
         }
         if self.api.is_some() {
             tools.extend(expansion::tools());
@@ -319,6 +320,9 @@ impl Server {
         }
         if name == release::NAME {
             return release::call(client, &release::state_root()?, args).await;
+        }
+        if name == release::cancel::NAME {
+            return release::cancel::call(client, &release::state_root()?, args).await;
         }
         if let Some(value) = analytics::handle(client, name, args).await? {
             return Ok(value);

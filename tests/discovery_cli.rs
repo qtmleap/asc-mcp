@@ -121,6 +121,7 @@ fn cli_lists_the_tools_that_used_to_be_missing() {
     ];
     if cfg!(unix) {
         expected.push("release_app_store_version");
+        expected.push("cancel_app_store_version_release");
     }
     for name in expected {
         assert!(printed.contains(name), "{name}");

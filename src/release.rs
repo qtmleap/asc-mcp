@@ -4,12 +4,13 @@ use rand::RngCore;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use state::{Outcome, Receipt, Store, Target};
+use state::{Outcome, Store, Target};
 use std::{
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
 
+pub mod cancel;
 mod remote;
 mod state;
 
@@ -130,22 +131,20 @@ fn now() -> u64 {
         .map_or(0, |duration| duration.as_secs())
 }
 
-fn recorded(receipt: &Receipt, observed: Option<Option<String>>) -> Result<Value> {
+type Receipt = state::Receipt<Target, Outcome>;
+
+fn recorded(receipt: &Receipt) -> Result<Value> {
     let last = receipt.outcome.as_ref().map_or_else(
         || json!({"status": "outcome_unknown"}),
         |outcome| json!(outcome),
     );
-    let mut value = json!({
+    Ok(json!({
         "status": "release_attempt_recorded",
         "target": serde_json::to_value(&receipt.target)?,
         "last_outcome": last,
         "automatic_retry": false,
         "message": "A release request was already attempted for this version. No further release request will be sent by this tool; inspect App Store Connect for the real state.",
-    });
-    if let Some(state) = observed {
-        value["observed_state"] = json!(state);
-    }
-    Ok(value)
+    }))
 }
 
 fn unknown(reason: &str) -> Value {
@@ -157,22 +156,20 @@ fn unknown(reason: &str) -> Value {
     })
 }
 
-async fn preview(client: &ApiClient, store: &Store, args: Args) -> Result<Value> {
+async fn preview(client: &ApiClient, store: &Store<Target>, args: Args) -> Result<Value> {
     if let Some(receipt) = store.load()?.filter(|receipt| receipt.attempted) {
-        return match remote::fetch(client, &args.target.version_id).await {
-            Ok(body) => recorded(&receipt, Some(remote::observed_state(&body))),
-            Err(_) => {
-                let mut observation = recorded(&receipt, None)?;
-                observation["observation_error"] = json!("read_failed");
-                Ok(observation)
-            }
-        };
+        let version_id = &args.target.version_id;
+        let body = remote::fetch(client, version_id).await;
+        let mut value = recorded(&receipt)?;
+        match remote::observation(body, version_id) {
+            Ok(state) => value["observed_state"] = json!(state),
+            Err(reason) => value["observation_error"] = json!(reason),
+        }
+        return Ok(value);
     }
     let body = remote::fetch(client, &args.target.version_id).await?;
     let observed = remote::validate(&body, &args.target)?;
-    let mut bytes = [0u8; 32];
-    rand::rngs::OsRng.fill_bytes(&mut bytes);
-    let token = hex::encode(bytes);
+    let token = new_token();
     let issued_at = now();
     let receipt = Receipt {
         schema: 1,
@@ -196,16 +193,27 @@ async fn preview(client: &ApiClient, store: &Store, args: Args) -> Result<Value>
     }))
 }
 
+fn new_token() -> String {
+    let mut bytes = [0u8; 32];
+    rand::rngs::OsRng.fill_bytes(&mut bytes);
+    hex::encode(bytes)
+}
+
 fn token_hash(token: &str) -> String {
     hex::encode(Sha256::digest(token.as_bytes()))
 }
 
-async fn confirm(client: &ApiClient, store: &Store, args: Args, token: &str) -> Result<Value> {
+async fn confirm(
+    client: &ApiClient,
+    store: &Store<Target>,
+    args: Args,
+    token: &str,
+) -> Result<Value> {
     let mut receipt = store
         .load()?
         .ok_or_else(|| anyhow!("release_not_prepared"))?;
     if receipt.attempted {
-        return recorded(&receipt, None);
+        return recorded(&receipt);
     }
     if receipt.target != args.target {
         bail!("release_target_mismatch");
@@ -251,7 +259,15 @@ async fn confirm(client: &ApiClient, store: &Store, args: Args, token: &str) -> 
 
 pub async fn call(client: &ApiClient, root: &Path, args: &Value) -> Result<Value> {
     let args = Args::parse(args)?;
-    let store = Store::open(root, &args.target.version_id)?;
+    let store = Store::<Target>::open(
+        root,
+        &args.target.version_id,
+        &args.target.expected_build_id,
+    )?;
+    // Whatever its outcome, a cancellation of this build may have taken effect.
+    if store.attempted::<cancel::Target>()? {
+        bail!("release_blocked_by_cancel_attempt");
+    }
     match args.token.clone() {
         None => preview(client, &store, args).await,
         Some(token) => confirm(client, &store, args, &token).await,

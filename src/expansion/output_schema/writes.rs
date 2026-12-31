@@ -15,6 +15,7 @@ pub fn schema(name: &str, tool: &Value) -> Option<Value> {
     }
     Some(match name {
         release::NAME => release_version(),
+        release::cancel::NAME => cancel_release(),
         "set_subscription_prices" => subscription_prices(),
         "apply_metadata_plan" => applied_plan(),
         "start_ci_build_run" => started_build(),
@@ -87,6 +88,43 @@ fn release_version() -> Value {
             when(&["prepared"], &["target", "confirmation_token"]),
             when(&["release_attempt_recorded"], &["target", "last_outcome"]),
             when(&["release_request_created"], &["target", "request_id"]),
+            when(&["outcome_unknown"], &["reason"]),
+        ],
+    )
+}
+
+/// `release::cancel::call`.
+fn cancel_release() -> Value {
+    root(
+        json!({
+            "status":status(),
+            "target":record(json!({"app_id":string(),"version_id":string(),
+                "submission_id":string(),"platform":string()})),
+            "observed_state":nullable("string"),
+            "observation_error":string(),
+            "proposed_change":record(json!({"from":string(),"to":string()})),
+            "requests":array_of(record(json!({"method":string(),"path":string()}))),
+            "write_performed":boolean(),
+            "confirmation_token":string(),
+            "expires_at":integer(),
+            "human_approval_attested":boolean(),
+            "warning":string(),
+            "automatic_retry":boolean(),
+            "acceptance_observed":boolean(),
+            "last_outcome":record(json!({"status":string()})),
+            "reason":string(),
+            "message":string()
+        }),
+        vec![
+            when(
+                &["prepared"],
+                &["target", "proposed_change", "confirmation_token"],
+            ),
+            when(
+                &["release_cancel_attempt_recorded"],
+                &["target", "last_outcome"],
+            ),
+            when(&["release_cancel_accepted"], &["target", "observed_state"]),
             when(&["outcome_unknown"], &["reason"]),
         ],
     )

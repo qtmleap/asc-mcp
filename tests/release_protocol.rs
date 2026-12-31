@@ -1,6 +1,11 @@
 use asc_mcp::{client::ApiClient, protocol::Server};
 use serde_json::json;
 
+const RELEASE_TOOLS: [&str; 2] = [
+    "release_app_store_version",
+    "cancel_app_store_version_release",
+];
+
 fn names(server: &Server) -> Vec<String> {
     server
         .tools()
@@ -18,11 +23,9 @@ fn release_tool_is_listed_only_with_api() {
     };
     let catalogue = asc_mcp::catalog::tools().len();
     assert_eq!(bare.tools().len(), catalogue);
-    assert!(
-        !names(&bare)
-            .iter()
-            .any(|name| name == "release_app_store_version")
-    );
+    for tool_name in RELEASE_TOOLS {
+        assert!(!names(&bare).iter().any(|name| name == tool_name));
+    }
     let api = Server {
         api: Some(ApiClient::with_endpoint("http://127.0.0.1:9").unwrap()),
         reviewer: None,
@@ -35,7 +38,7 @@ fn release_tool_is_listed_only_with_api() {
             + asc_mcp::provisioning::TOOLS_COUNT
             + 1
             + asc_mcp::notary::TOOLS_COUNT
-            + usize::from(cfg!(unix))
+            + 2 * usize::from(cfg!(unix))
             + asc_mcp::expansion::tools().len()
     );
     for tool_name in [
@@ -56,13 +59,13 @@ fn release_tool_is_listed_only_with_api() {
             "bare server should not expose {tool_name}"
         );
     }
-    assert_eq!(
-        listed
-            .iter()
-            .filter(|name| *name == "release_app_store_version")
-            .count(),
-        usize::from(cfg!(unix))
-    );
+    for tool_name in RELEASE_TOOLS {
+        assert_eq!(
+            listed.iter().filter(|name| *name == tool_name).count(),
+            usize::from(cfg!(unix)),
+            "{tool_name}"
+        );
+    }
 }
 
 #[tokio::test]
@@ -72,9 +75,7 @@ async fn release_tool_rejects_invalid_arguments_before_network() {
         reviewer: None,
         developer: None,
     };
-    assert!(
-        api.call("release_app_store_version", &json!({"app_id":"a"}))
-            .await
-            .is_err()
-    );
+    for tool_name in RELEASE_TOOLS {
+        assert!(api.call(tool_name, &json!({"app_id":"a"})).await.is_err());
+    }
 }
